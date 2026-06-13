@@ -1,0 +1,16 @@
+C:\Users\Kijonka\cvpk\projekt\src\main.cpp;C:\Users\Kijonka\cvpk\projekt\build\ASCII-PLAYER.dir\Release\main.obj
+C:\Users\Kijonka\cvpk\projekt\src\core\AsciiEngine.cpp;C:\Users\Kijonka\cvpk\projekt\build\ASCII-PLAYER.dir\Release\AsciiEngine.obj
+C:\Users\Kijonka\cvpk\projekt\src\core\ConfigManager.cpp;C:\Users\Kijonka\cvpk\projekt\build\ASCII-PLAYER.dir\Release\ConfigManager.obj
+C:\Users\Kijonka\cvpk\projekt\src\ui\Tui.cpp;C:\Users\Kijonka\cvpk\projekt\build\ASCII-PLAYER.dir\Release\Tui.obj
+C:\Users\Kijonka\cvpk\projekt\src\ui\Property.cpp;C:\Users\Kijonka\cvpk\projekt\build\ASCII-PLAYER.dir\Release\Property.obj
+C:\Users\Kijonka\cvpk\projekt\src\strategies\ImageUtilits.cpp;C:\Users\Kijonka\cvpk\projekt\build\ASCII-PLAYER.dir\Release\ImageUtilits.obj
+C:\Users\Kijonka\cvpk\projekt\src\strategies\StrategiesFactory.cpp;C:\Users\Kijonka\cvpk\projekt\build\ASCII-PLAYER.dir\Release\StrategiesFactory.obj
+C:\Users\Kijonka\cvpk\projekt\src\strategies\AbstractRenderStrategy.cpp;C:\Users\Kijonka\cvpk\projekt\build\ASCII-PLAYER.dir\Release\AbstractRenderStrategy.obj
+C:\Users\Kijonka\cvpk\projekt\src\strategies\Grayscale\BaseGrayscaleStrategy.cpp;C:\Users\Kijonka\cvpk\projekt\build\ASCII-PLAYER.dir\Release\BaseGrayscaleStrategy.obj
+C:\Users\Kijonka\cvpk\projekt\src\strategies\EdgeDetections\BaseEdgeDetectionStrategy.cpp;C:\Users\Kijonka\cvpk\projekt\build\ASCII-PLAYER.dir\Release\BaseEdgeDetectionStrategy.obj
+C:\Users\Kijonka\cvpk\projekt\src\strategies\EdgeDetections\SobelEdgeDetectionStrategy.cpp;C:\Users\Kijonka\cvpk\projekt\build\ASCII-PLAYER.dir\Release\SobelEdgeDetectionStrategy.obj
+C:\Users\Kijonka\cvpk\projekt\src\strategies\EdgeDetections\AdvancedEdgeDetectionStrategy.cpp;C:\Users\Kijonka\cvpk\projekt\build\ASCII-PLAYER.dir\Release\AdvancedEdgeDetectionStrategy.obj
+C:\Users\Kijonka\cvpk\projekt\src\strategies\EdgeDetections\ComicEdgeDetectionStrategy.cpp;C:\Users\Kijonka\cvpk\projekt\build\ASCII-PLAYER.dir\Release\ComicEdgeDetectionStrategy.obj
+C:\Users\Kijonka\cvpk\projekt\src\ui\SettingsScreen.cpp;C:\Users\Kijonka\cvpk\projekt\build\ASCII-PLAYER.dir\Release\SettingsScreen.obj
+C:\Users\Kijonka\cvpk\projekt\src\audio\miniaudio_impl.cpp;C:\Users\Kijonka\cvpk\projekt\build\ASCII-PLAYER.dir\Release\miniaudio_impl.obj
+C:\Users\Kijonka\cvpk\projekt\src\audio\AudioEngine.cpp;C:\Users\Kijonka\cvpk\projekt\build\ASCII-PLAYER.dir\Release\AudioEngine.obj

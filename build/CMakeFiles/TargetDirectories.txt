@@ -1,0 +1,3 @@
+C:/Users/Kijonka/cvpk/projekt/build/CMakeFiles/ASCII-PLAYER.dir
+C:/Users/Kijonka/cvpk/projekt/build/CMakeFiles/ALL_BUILD.dir
+C:/Users/Kijonka/cvpk/projekt/build/CMakeFiles/ZERO_CHECK.dir

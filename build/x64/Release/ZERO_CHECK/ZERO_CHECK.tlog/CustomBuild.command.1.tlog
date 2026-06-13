@@ -1,0 +1,10 @@
+^C:\USERS\KIJONKA\CVPK\PROJEKT\BUILD\CMAKEFILES\47170813B4A14AC048181A73CC96DA97\GENERATE.STAMP.RULE
+setlocal
+"C:\Program Files\Microsoft Visual Studio\2022\Community\Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\bin\cmake.exe" -SC:/Users/Kijonka/cvpk/projekt -BC:/Users/Kijonka/cvpk/projekt/build --check-stamp-list CMakeFiles/generate.stamp.list --vs-solution-file C:/Users/Kijonka/cvpk/projekt/build/AsciiPlayer.sln
+if %errorlevel% neq 0 goto :cmEnd
+:cmEnd
+endlocal & call :cmErrorLevel %errorlevel% & goto :cmDone
+:cmErrorLevel
+exit /b %1
+:cmDone
+if %errorlevel% neq 0 goto :VCEnd
