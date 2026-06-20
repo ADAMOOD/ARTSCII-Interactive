@@ -105,70 +105,93 @@ FILE: C:\Users\Kijonka\cvpk\projekt\src\audio\AudioEngine.cpp
 ============================================================
 
 #include "audio/AudioEngine.h"
-#include <iostream>
 #include <algorithm>
 #include <cmath>
+#include <iostream>
 
-// "Microtonal" Shoegaze stupnica - oveÄľa hustejĹˇia, obsahuje pĂ´ltĂłny pre tiahle kÄşzanie
-const float AMBIENT_SCALE[] = {
-    65.41f, 69.30f, 73.42f, 77.78f, 82.41f, 87.31f, 92.50f, 98.00f, 103.83f, 
-    110.00f, 116.54f, 123.47f, 130.81f, 138.59f, 146.83f, 155.56f, 164.81f, 
-    174.61f, 185.00f, 196.00f, 207.65f, 220.00f, 233.08f, 246.94f, 261.63f
+// =============================================================================
+//  LYDICKĂ STUPNICE  C1 â€“ F#4  (32 Hz â†’ 370 Hz)
+//  TĂłn se nynĂ­ vybĂ­rĂˇ podle VĂťĹ KY pohybu v obraze:
+//    kopĂˇnĂ­ nohama dole â†’ C1/C2 (hluboke tĂłny)
+//    pohyb rukou uprostĹ™ed â†’ C3/D3
+//    zvednutĂ© ruce nahoĹ™e â†’ E4/F#4 (vysokĂ© tĂłny)
+// =============================================================================
+static const float LYDIAN_SCALE[] = {
+    32.70f, 36.71f, 41.20f, 46.25f, 49.00f, 55.00f, 61.74f,   // C1â€“B1
+    65.41f, 73.42f, 82.41f, 92.50f, 98.00f,110.00f,123.47f,   // C2â€“B2
+   130.81f,146.83f,164.81f,185.00f,196.00f,220.00f,246.94f,   // C3â€“B3
+   261.63f,293.66f,329.63f,369.99f,                            // C4â€“F#4
 };
-const int SCALE_SIZE = 25;
+static const int SCALE_SIZE = 25;
 
-// 12 hlasov pre gigantickĂş orchestrĂˇlnu stenu zvuku (Wall of Sound)
-const float VOICE_RATIOS[12] = {
-    0.250f,  // 0: Sub Bass
-    0.500f,  // 1: Bass
-    0.992f,  // 2: ZĂˇklad Detuned (Rozladenie vytvĂˇra efekt starej pĂˇsky / warble)
-    1.000f,  // 3: ZĂˇklad
-    1.008f,  // 4: ZĂˇklad Detuned +
-    1.498f,  // 5: Kvinta (HustĂˇ harmĂłnia)
-    1.505f,  // 6: Kvinta Detuned
-    1.875f,  // 7: Maj7 (DĂˇva ten nostalgickĂ˝, smutnĂ˝ Sigur RĂłs feel)
-    2.000f,  // 8: OktĂˇva
-    2.250f,  // 9: NĂłna
-    3.980f,  // 10: Shimmer Low (Reverb chvost)
-    4.020f   // 11: Shimmer High (Reverb chvost)
-};
-
-// Hlasitosti sĂş znĂ­ĹľenĂ©, aby 12 hlasov nechrÄŤalo
-const float VOICE_VOLUMES[12] = {
-    0.35f, 0.25f, 0.15f, 0.15f, 0.15f, 0.12f, 0.12f, 0.10f, 0.10f, 0.08f, 0.06f, 0.06f
+// =============================================================================
+//  12 HLASĹ®
+//  Shimmer SNĂŤĹ˝EN z 4.0Ă— na 2.0Ă— â†’ mĂ­sto pisklavĂ©ho aliasu teplĂˇ oktĂˇva.
+//  Beating 1.99 vs 2.01 vytvĂˇĹ™Ă­ jemnĂ˝ ~2Hz chvÄ›jivĂ˝ efekt (shoegaze shimmer).
+// =============================================================================
+static const float VOICE_RATIOS[12] = {
+    0.250f,   //  0: Sub Bass         (Triangle) â€” Ĺ™Ă­zen bottomMotion (nohy)
+    0.500f,   //  1: Bass             (Triangle) â€” Ĺ™Ă­zen bottomMotion
+    0.985f,   //  2: ZĂˇklad â€“         (Sawtooth) â€” Ĺ™Ă­zen midMotion (trup)
+    1.000f,   //  3: ZĂˇklad           (Sawtooth)
+    1.015f,   //  4: ZĂˇklad +         (Sawtooth)
+    1.493f,   //  5: Kvinta â€“         (Sawtooth)
+    1.510f,   //  6: Kvinta +         (Sawtooth)
+    1.875f,   //  7: Maj7             (Sawtooth)
+    2.000f,   //  8: OktĂˇva           (Sine)
+    2.250f,   //  9: NĂłna             (Sine)
+    1.990f,   // 10: Shimmer Low      (Sine) â€” Ĺ™Ă­zen topMotion (ruce nahoĹ™e)
+    2.010f,   // 11: Shimmer High     (Sine) â€” beating ~base*0.02 Hz
 };
 
 void AudioEngine::data_callback(ma_device* pDevice, void* pOutput, const void* /*pInput*/, ma_uint32 frameCount)
 {
     AudioEngine* engine = (AudioEngine*)pDevice->pUserData;
     
-    // SLEW LIMITERS: EĹˇte viac spomalenĂ©. Zvuk "plĂˇva" v priestore ako hmla.
-    engine->m_currentFreq += (engine->m_targetFreq - engine->m_currentFreq) * 0.003f; 
-    engine->m_currentVolume += (engine->m_targetVolume - engine->m_currentVolume) * 0.001f;
-    // Shimmer (vysokĂ© tĂłny) doznieva extrĂ©mne dlho po tom, ÄŤo sa prestaneĹˇ hĂ˝baĹĄ (ako jaskyĹa)
-    engine->m_currentShimmer += (engine->m_targetShimmer - engine->m_currentShimmer) * 0.0002f;
-    engine->m_currentDistort += (engine->m_targetDistort - engine->m_currentDistort) * 0.001f;
-    engine->m_currentCutoff += (engine->m_targetCutoff - engine->m_currentCutoff) * 0.005f;
+    // =======================================================
+    // RYCHLĂ‰ PĹELADÄšNĂŤ TĂ“NU (ZabijĂˇk statickĂ© vibrace)
+    // =======================================================
+    // TĂłn uĹľ neloudĂˇ. KdyĹľ se pohneĹˇ jinde, tĂłn okamĹľitÄ› a jasnÄ› pĹ™eskoÄŤĂ­!
+    engine->m_currentFreq += (engine->m_targetFreq - engine->m_currentFreq) * 0.15f; 
+
+    // Filtr se hĂ˝be hladce
+    if (engine->m_targetCutoff > engine->m_currentCutoff) {
+        engine->m_currentCutoff += (engine->m_targetCutoff - engine->m_currentCutoff) * 0.05f; 
+    } else {
+        engine->m_currentCutoff += (engine->m_targetCutoff - engine->m_currentCutoff) * 0.0001f; 
+    }
+    engine->m_currentWidth += (engine->m_targetWidth - engine->m_currentWidth) * 0.01f;
+
+    // AsymetrickĂ© hlazenĂ­ zĂłnovĂ˝ch hlasitostĂ­
+    // RychlĂ˝ nĂˇraz kdyĹľ se pohneĹˇ, ale obrovskĂ˝, tĂˇhlĂ˝ ambientnĂ­ dozvuk (0.0005f), kdyĹľ ruku zastavĂ­Ĺˇ.
+    auto smoothVol = [](float& current, float target) {
+        if (target > current) current += (target - current) * 0.1f;  
+        else                  current += (target - current) * 0.0005f; 
+    };
+    smoothVol(engine->m_currentVolHigh, engine->m_targetVolHigh);
+    smoothVol(engine->m_currentVolMid,  engine->m_targetVolMid);
+    smoothVol(engine->m_currentVolLow,  engine->m_targetVolLow);
 
     double dt = (double)frameCount / 48000.0;
 
+    // =======================================================
+    // PĹIĹAZENĂŤ ZĂ“N K NĂSTROJĹ®M
+    // =======================================================
     for(int i = 0; i < 12; ++i) {
         ma_waveform_set_frequency(&engine->m_voices[i], engine->m_currentFreq * VOICE_RATIOS[i]);
+        float lfo = 0.5f + 0.5f * sin(engine->m_timeEngine * (0.05 + i * 0.03));
 
-        // "Tape Warble" LFO - zvuk neustĂˇle jemne dĂ˝cha a vlnĂ­ sa
-        float lfo = 0.5f + 0.5f * sin(engine->m_timeEngine * (0.1 + i * 0.05));
-
-        if (i == 0 || i == 1) {
-            // Drone Basy reagujĂş na blĂ­zke objekty (Distort objem)
-            ma_waveform_set_amplitude(&engine->m_voices[i], (engine->m_currentVolume * 0.1f) + (engine->m_currentDistort * 0.3f));
+        if (i == 0 || i == 1) { 
+            // BASY hrajĂ­ JEN pokud se hĂ˝beĹˇ dole!
+            ma_waveform_set_amplitude(&engine->m_voices[i], engine->m_currentVolLow * 0.2f);
         }
-        else if (i >= 10) {
-            // Shimmer vrstvy reagujĂş na roztiahnutĂ© ruky
-            ma_waveform_set_amplitude(&engine->m_voices[i], engine->m_currentVolume * 0.02f + (engine->m_currentShimmer * 0.15f));
+        else if (i >= 8) { 
+            // ANDÄšLSKĂ‰ VĂťĹ KY hrajĂ­ JEN pokud mĂˇvĂˇĹˇ nad hlavou!
+            ma_waveform_set_amplitude(&engine->m_voices[i], engine->m_currentVolHigh * 0.05f);
         } 
-        else {
-            // StrednĂ© harmonickĂ© vrstvy
-            ma_waveform_set_amplitude(&engine->m_voices[i], engine->m_currentVolume * VOICE_VOLUMES[i] * lfo);
+        else { 
+            // STĹEDNĂŤ AKORD se mÄ›nĂ­ s pohybem tÄ›la
+            ma_waveform_set_amplitude(&engine->m_voices[i], engine->m_currentVolMid * VOICE_VOLUMES[i] * lfo);
         }
     }
     engine->m_timeEngine += dt;
@@ -180,87 +203,68 @@ void AudioEngine::data_callback(ma_device* pDevice, void* pOutput, const void* /
         ma_waveform_read_pcm_frames(&engine->m_voices[i], engine->m_mixBuffers[i].data(), frameCount, NULL);
     }
 
-    // MATEMATIKA KASKĂDOVĂ‰HO FILTRA (2-pole Moog style LPF)
-    // Toto menĂ­ ten "bzuÄŤivĂ˝" Sawtooth na temnĂ˝, nĂˇdherne hrejivĂ˝ ambient.
-    float filterCutoff = 0.01f + (engine->m_currentCutoff * 0.15f); // OtvĂˇra sa pomaly a nikdy nie naplno
+    float filterCutoff = 0.0005f + (engine->m_currentCutoff * 0.04f); 
 
     for (ma_uint32 i = 0; i < frameCount * 2; i += 2) { 
-        float rawSampleL = pOutF32[i];
+        float rawSampleL = pOutF32[i]; 
         float rawSampleR = pOutF32[i+1];
+        
+        float ghostShimmerL = 0.0f;
+        float ghostShimmerR = 0.0f;
 
-        for(int v = 1; v < 12; ++v) {
-            rawSampleL += engine->m_mixBuffers[v][i];
-            rawSampleR += engine->m_mixBuffers[v][i+1];
+        // Basy a stĹ™edy
+        for(int v = 1; v < 8; ++v) {
+            float panL = 1.0f, panR = 1.0f;
+            if (v % 2 == 0) { panR -= engine->m_currentWidth * 0.8f; } 
+            else            { panL -= engine->m_currentWidth * 0.8f; } 
+            rawSampleL += engine->m_mixBuffers[v][i] * panL;
+            rawSampleR += engine->m_mixBuffers[v][i+1] * panR;
         }
 
-        // DvojitĂˇ filtrĂˇcia odrezĂˇva ostrĂ© hrany zvuku a nechĂˇva "analogovĂ© teplo"
+        // VĂ˝Ĺˇky vyÄŤlenÄ›nĂ© pro Ghost Reverb
+        for(int v = 8; v < 12; ++v) {
+            float panL = 1.0f, panR = 1.0f;
+            if (v % 2 == 0) { panR -= engine->m_currentWidth * 0.95f; }
+            else            { panL -= engine->m_currentWidth * 0.95f; }
+            ghostShimmerL += engine->m_mixBuffers[v][i] * panL;
+            ghostShimmerR += engine->m_mixBuffers[v][i+1] * panR;
+        }
+
         engine->m_lpf1_L += filterCutoff * (rawSampleL - engine->m_lpf1_L);
         engine->m_lpf2_L += filterCutoff * (engine->m_lpf1_L - engine->m_lpf2_L);
-
         engine->m_lpf1_R += filterCutoff * (rawSampleR - engine->m_lpf1_R);
         engine->m_lpf2_R += filterCutoff * (engine->m_lpf1_R - engine->m_lpf2_R);
 
-        pOutF32[i] = engine->m_lpf2_L;
-        pOutF32[i+1] = engine->m_lpf2_R;
+        float dryL = engine->m_lpf2_L;
+        float dryR = engine->m_lpf2_R;
+        float wetL = engine->m_delayBufferL[engine->m_delayIndex];
+        float wetR = engine->m_delayBufferR[engine->m_delayIndex];
+
+        engine->m_delayBufferL[engine->m_delayIndex] = std::tanh(dryL + ghostShimmerL + (wetL * 0.90f));
+        engine->m_delayBufferR[engine->m_delayIndex] = std::tanh(dryR + ghostShimmerR + (wetR * 0.90f));
+
+        pOutF32[i]   = std::tanh(dryL + wetL);
+        pOutF32[i+1] = std::tanh(dryR + wetR);
+
+        engine->m_delayIndex = (engine->m_delayIndex + 1) % (48000 * 2);
     }
 }
 
-bool AudioEngine::init()
-{
-    ma_device_config deviceConfig = ma_device_config_init(ma_device_type_playback);
-    deviceConfig.playback.format   = ma_format_f32;
-    deviceConfig.playback.channels = 2;
-    deviceConfig.sampleRate        = 48000;
-    deviceConfig.dataCallback      = data_callback;
-    deviceConfig.pUserData         = this;
-
-    if (ma_device_init(NULL, &deviceConfig, &m_device) != MA_SUCCESS) {
-        return false;
-    }
-
-    for(int i = 0; i < 12; ++i) {
-        m_mixBuffers[i].resize(48000 * 2, 0.0f);
-        
-        // TAJOMSTVO SHOEGAZE ZVUKU: 
-        // Basy sĂş jemnĂ© Triangle. Stredy sĂş ostrĂ© Sawtooth (keÄŹ sa zfiltrujĂş, znejĂş ako smyÄŤce). VĂ˝Ĺˇky sĂş Sine.
-        ma_waveform_type type = ma_waveform_type_sawtooth;
-        if (i == 0 || i == 1) type = ma_waveform_type_triangle;
-        if (i >= 8) type = ma_waveform_type_sine;
-        
-        ma_waveform_config config = ma_waveform_config_init(
-            m_device.playback.format, m_device.playback.channels, m_device.sampleRate,
-            type, 0.0, 440.0
-        );
-        ma_waveform_init(&config, &m_voices[i]);
-    }
-
-    ma_device_start(&m_device);
-    m_isInitialized = true;
-    return true;
-}
-
-AudioEngine::~AudioEngine()
-{
-    if (m_isInitialized) {
-        ma_device_uninit(&m_device);
-    }
-}
-
-void AudioEngine::updateTheremin(float pitchRatio, float melodyVolume, float shimmerVolume, float distortVolume, float motionRatio)
+void AudioEngine::updateTheremin(float pitchRatio, float volHigh, float volMid, float volLow, float filterMotion, float stereoWidth)
 {
     if (!m_isInitialized) return;
 
     int noteIndex = static_cast<int>(pitchRatio * (SCALE_SIZE - 1));
     noteIndex = std::clamp(noteIndex, 0, SCALE_SIZE - 1); 
+    
     m_targetFreq = AMBIENT_SCALE[noteIndex];
 
-    float maxMasterVolume = 0.08f; // EĹˇte viac znĂ­ĹľenĂ© kvĂ´li 12 hlasom
-    m_targetVolume = melodyVolume * maxMasterVolume;
-    m_targetShimmer = shimmerVolume;
-    m_targetDistort = distortVolume; 
+    m_targetVolHigh = volHigh;
+    m_targetVolMid  = volMid;
+    m_targetVolLow  = volLow;
     
-    // ZVUKOVĂ CLONA: MapovanĂˇ na pohyb s jemnĂ˝m minimom, aby nikdy nebolo ticho.
-    m_targetCutoff = motionRatio; 
+    m_targetCutoff = filterMotion; 
+    m_targetWidth  = stereoWidth; 
 }
 
 
@@ -369,11 +373,18 @@ bool AsciiEngine::init()
 {
     m_isLiveStream = true;
 
+    // --- NaÄŤtenĂ­ indexu kamery z nastavenĂ­ ---
+    std::string camStr = ConfigManager::getValFromSettings("camera_index");
+    int camIndex = 0; // VĂ˝chozĂ­ pojistka
+    if (!camStr.empty()) {
+        try { camIndex = std::stoi(camStr); } catch (...) {} // Ochrana kdyby tam nÄ›kdo napsal pĂ­smena
+    }
+
 // --- multiplatform opening of webcam ---
 #ifdef _WIN32
-    m_cap.open(0, cv::CAP_MSMF);
+    m_cap.open(camIndex, cv::CAP_MSMF);
 #else
-    m_cap.open(0, cv::CAP_V4L2);
+    m_cap.open(camIndex, cv::CAP_V4L2);
 #endif
     // ---------------------------------------------
 
@@ -481,105 +492,73 @@ void AsciiEngine::play()
 
         processFrameToBuffer(frame);
         renderBuffer();
-        // ==========================================
-        // --- TEXTUROVĂ A KINETICKĂ ANALĂťZA ---
-        // ==========================================
-        int topmostY = m_height; // Sledujeme nejvyĹˇĹˇĂ­ bod (ruce nad hlavou)
+       
+// ====================================================================
+        // 3-ZĂ“NOVĂ MOTION DELTA A ANALĂťZA POHYBU
+        // ====================================================================
+        int motionTop = 0, motionMid = 0, motionBot = 0;
+        int totalMotion = 0;
+        long long motionYSum = 0;
         int minX = m_width, maxX = 0;
 
-        int edgeCount = 0;   // ĹĂ­dĂ­ hlasitost hlavnĂ­ melodie
-        int massCount = 0;   // ĹĂ­dĂ­ zkreslenĂ˝ (Distorted) bas
-        int fillerCount = 0; // ĹĂ­dĂ­ dalekĂ˝ vysokĂ˝ Reverb (Shimmer)
-
-        for (int y = 0; y < m_height; ++y)
-        {
-            for (int x = 0; x < m_width; ++x)
-            {
-                char c = m_frameBuffer[y * m_width + x].symbol;
-
-                if (c == ' ')
-                    continue; // Ignorujeme prĂˇzdno
-
-                // 1. Detekce tÄ›ĹľkĂ© hmoty (StĂ­ny, obliÄŤej blĂ­zko kamery)
-                if (c == '@' || c == '#' || c == '%' || c == 'W' || c == 'M' || c == '8')
-                {
-                    massCount++;
-                }
-                // 2. Detekce hran (Obrysy postavy, pohyblivĂ© ÄŤĂˇsti)
-                else if (c == '/' || c == '\\' || c == '|' || c == '-' || c == '+' || c == '=' || c == 'I')
-                {
-                    edgeCount++;
-                }
-                // 3. Detekce vĂ˝plnÄ› / Ĺˇumu (KdyĹľ uĹľivatel nastavĂ­ fillChar na '*')
-                else if (c == '*' || c == ':' || c == '.' || c == '~' || c == ',')
-                {
-                    fillerCount++;
-                }
-
-                // HledĂˇme okraje a nejvyĹˇĹˇĂ­ bod pro melodii a rozpaĹľenĂ­
-                if (c != '.' && c != ':' && c != ',')
-                { // DrobnĂ˝ Ĺˇum ignorujeme pro pohyb
-                    if (y < topmostY)
-                        topmostY = y;
-                    if (x < minX)
-                        minX = x;
-                    if (x > maxX)
-                        maxX = x;
-                }
-            }
-        }
-
-        // --- PĹEVOD NA ZVUKOVĂ‰ PARAMETRY ---
-        float pitchRatio = 0.5f;
-        float melodyVol = 0.0f;
-        float distortVol = 0.0f;
-        float shimmerVol = 0.0f;
-
-        int totalArea = m_width * m_height;
-
-        if (maxX > minX && topmostY < m_height)
-        {
-            // MELODIE: NynĂ­ reaguje okamĹľitÄ› na nejvyĹˇĹˇĂ­ bod! ZvedneĹˇ ruku -> tĂłn letĂ­ nahoru.
-            pitchRatio = 1.0f - ((float)topmostY / m_height);
-
-            // HLASITOST MELODIE: Podle toho, kolik je na obrazovce hran
-            melodyVol = std::min(1.0f, (float)edgeCount / (totalArea * 0.05f));
-
-            // ZKRESLENĂť BAS: Nastupuje, kdyĹľ je na obrazovce hodnÄ› "tÄ›ĹľkĂ˝ch" znakĹŻ
-            distortVol = std::min(1.0f, (float)massCount / (totalArea * 0.1f));
-
-            // SHIMMER / REVERB: Kombinace rozpaĹľenĂ­ rukou a mnoĹľstvĂ­ vĂ˝plĹovĂ˝ch znakĹŻ (*)
-            float personWidth = (float)(maxX - minX) / m_width;
-            float armsSpread = std::clamp((personWidth - 0.2f) / 0.6f, 0.0f, 1.0f);
-            float fillerDensity = std::min(1.0f, (float)fillerCount / (totalArea * 0.2f));
-
-            shimmerVol = std::max(armsSpread, fillerDensity);
-        }
-        // ==========================================
-        // --- DETEKCIA POHYBU (MOTION DELTA) ---
-        // ==========================================
-        int motionCount = 0;
         if (!m_prevFrameBuffer.empty() && m_prevFrameBuffer.size() == m_frameBuffer.size())
         {
-            // PorovnĂˇme aktuĂˇlny buffer s predchĂˇdzajĂşcim. KoÄľko znakov sa zmenilo?
-            for (size_t i = 0; i < m_frameBuffer.size(); ++i)
+            for (int y = 0; y < m_height; ++y)
             {
-                if (m_frameBuffer[i].symbol != m_prevFrameBuffer[i].symbol)
+                for (int x = 0; x < m_width; ++x)
                 {
-                    motionCount++;
+                    int i = y * m_width + x;
+                    if (m_frameBuffer[i].symbol != m_prevFrameBuffer[i].symbol)
+                    {
+                        totalMotion++;
+                        motionYSum += y; // SÄŤĂ­tĂˇme pozice pohybu pro vĂ˝Ĺˇku tĂłnu
+                        
+                        if (x < minX) minX = x;
+                        if (x > maxX) maxX = x;
+
+                        // ROZKOUSKOVĂNĂŤ OBRAZU NA TĹETINY
+                        if (y < m_height / 3) {
+                            motionTop++;
+                        } else if (y < (m_height * 2) / 3) {
+                            motionMid++;
+                        } else {
+                            motionBot++;
+                        }
+                    }
                 }
             }
         }
-        // UloĹľĂ­me si aktuĂˇlny frame pre ÄŹalĹˇie kolo
         m_prevFrameBuffer = m_frameBuffer;
 
-        // VypoÄŤĂ­tame intenzitu pohybu (uĹľ 1.5% zmena obrazovky otvorĂ­ filter na maximum!)
-        float motionRatio = std::min(1.0f, (float)motionCount / (totalArea * 0.015f));
+        // ====================================================================
+        // PĹEVOD NA ZVUKOVĂ‰ PARAMETRY (MNOHEM AGRESIVNÄšJĹ ĂŤ)
+        // ====================================================================
+        
+        // 1. DYNAMICKĂť TĂ“N: MĂ­sto celĂ©ho obrazu ho urÄŤuje TÄšĹ˝IĹ TÄš POHYBU. 
+        // KopneĹˇ nohou = hlubokĂ˝ tĂłn. MĂˇvneĹˇ rukou nahoĹ™e = vysokĂ˝ tĂłn.
+        static float s_lastPitchRatio = 0.5f; 
+        float pitchRatio = s_lastPitchRatio;
+        if (totalMotion > 10) { 
+            float avgMotionY = (float)motionYSum / totalMotion;
+            pitchRatio = 1.0f - (avgMotionY / m_height);
+            s_lastPitchRatio = pitchRatio; // Pamatuje si tĂłn, kdyĹľ se zastavĂ­Ĺˇ
+        }
 
-        // PoĹˇleme 5 parametrov do zvukovĂ©ho enginu!
-        m_audioEngine.updateTheremin(pitchRatio, melodyVol, shimmerVol, distortVol, motionRatio);
+        // 2. HLASITOSTI ZĂ“N: PouhĂ˝ch 25 zmÄ›nÄ›nĂ˝ch znakĹŻ v zĂłnÄ› probudĂ­ danĂ˝ nĂˇstroj na maximum!
+        float volHigh = std::min(1.0f, (float)motionTop / 25.0f);
+        float volMid  = std::min(1.0f, (float)motionMid / 35.0f);
+        float volLow  = std::min(1.0f, (float)motionBot / 25.0f);
 
-        // ==========================================
+        // 3. STEREO A FILTRY
+        float rawMotion = std::min(1.0f, static_cast<float>(totalMotion) / 60.0f);
+        m_smoothedMotion += (rawMotion - m_smoothedMotion) * 0.25f;
+
+        float personWidth = (maxX > minX) ? static_cast<float>(maxX - minX) / m_width : 0.0f;
+        float stereoWidth = std::clamp((personWidth - 0.2f) / 0.6f, 0.0f, 1.0f);
+
+        // OdeslĂˇnĂ­ vĹˇech 6 dynamickĂ˝ch parametrĹŻ!
+        m_audioEngine.updateTheremin(pitchRatio, volHigh, volMid, volLow, m_smoothedMotion, stereoWidth);
+ 
 
         renderHUD();
         syncFramerate();
@@ -1698,7 +1677,78 @@ FILE: C:\Users\Kijonka\cvpk\projekt\src\ui\SettingsScreen.cpp
 #include <ftxui/component/component.hpp>
 #include <ftxui/component/screen_interactive.hpp>
 #include <ftxui/dom/elements.hpp>
+#ifdef _WIN32
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+#include <mfapi.h>
+#include <mfidl.h>
 
+// Tohle Ĺ™ekne Visual Studiu, aĹĄ k tvĂ©mu programu pĹ™ibalĂ­ systĂ©movĂ© Windows knihovny pro kamery
+#pragma comment(lib, "mfplat.lib")
+#pragma comment(lib, "mfuuid.lib")
+#pragma comment(lib, "mf.lib")      // <-- TOTO CHYBÄšLO!
+#pragma comment(lib, "ole32.lib")   // <-- A toto radÄ›ji pĹ™idĂˇme pro sprĂˇvnou sprĂˇvu pamÄ›ti (COM)
+
+std::vector<std::string> getAvailableCameras() 
+{
+    std::vector<std::string> cameras;
+    CoInitializeEx(NULL, COINIT_MULTITHREADED); // Inicializace Windows COM
+
+    IMFAttributes *pAttributes = NULL;
+    HRESULT hr = MFCreateAttributes(&pAttributes, 1);
+    if (SUCCEEDED(hr))
+    {
+        hr = pAttributes->SetGUID(MF_DEVSOURCE_ATTRIBUTE_SOURCE_TYPE, MF_DEVSOURCE_ATTRIBUTE_SOURCE_TYPE_VIDCAP_GUID);
+    }
+
+    IMFActivate **ppDevices = NULL;
+    UINT32 count = 0;
+    if (SUCCEEDED(hr))
+    {
+        hr = MFEnumDeviceSources(pAttributes, &ppDevices, &count); // Seznam hardware
+    }
+
+    if (SUCCEEDED(hr))
+    {
+        for (UINT32 i = 0; i < count; i++)
+        {
+            WCHAR *szFriendlyName = NULL;
+            UINT32 cchName;
+            // ZĂ­skĂˇnĂ­ jmĂ©na hardwaru od Windows
+            hr = ppDevices[i]->GetAllocatedString(MF_DEVSOURCE_ATTRIBUTE_FRIENDLY_NAME, &szFriendlyName, &cchName);
+            if (SUCCEEDED(hr))
+            {
+                // PĹ™evod z Windows UTF-16 do C++ Stringu
+                int size_needed = WideCharToMultiByte(CP_UTF8, 0, szFriendlyName, -1, NULL, 0, NULL, NULL);
+                std::string name(size_needed, 0);
+                WideCharToMultiByte(CP_UTF8, 0, szFriendlyName, -1, &name[0], size_needed, NULL, NULL);
+                if (!name.empty() && name.back() == '\0')
+                    name.pop_back();
+
+                // PĹ™idĂˇme to do seznamu i s ÄŤĂ­slem
+                cameras.push_back(std::to_string(i) + ": " + name);
+                CoTaskMemFree(szFriendlyName);
+            }
+            else
+            {
+                cameras.push_back(std::to_string(i) + ": Unknown Device");
+            }
+            ppDevices[i]->Release();
+        }
+        CoTaskMemFree(ppDevices);
+    }
+    if (pAttributes)
+        pAttributes->Release();
+    if (cameras.empty())
+        cameras.push_back("0: Default Camera");
+    return cameras;
+}
+#else
+std::vector<std::string> getAvailableCameras()
+{
+    return {"0: Default Camera", "1: External Camera 1", "2: External Camera 2"};
+}
+#endif
 bool SettingsScreen::save()
 {
     bool success = true;
@@ -1710,6 +1760,7 @@ bool SettingsScreen::save()
     success &= ConfigManager::setValToSettings("target_fps", m_target_fps);
     success &= ConfigManager::setValToSettings("render_strategy", m_allStrategies[this->m_selectedStrategyIndex]);
     success &= ConfigManager::saveFillChar(m_fill_char);
+    success &= ConfigManager::setValToSettings("camera_index", std::to_string(m_selectedCameraIndex));
     return success;
 }
 
@@ -1752,6 +1803,7 @@ void SettingsScreen::show(Tui &tui)
         Component strategyDropdown = Dropdown(&m_allStrategies, &m_selectedStrategyIndex);
         Component menuButtons = Menu(&menuEntries, &selectedIndexMenu, menuOption);
 
+
         ftxui::CheckboxOption cbOpt = ftxui::CheckboxOption::Simple();
         cbOpt.transform = [](const ftxui::EntryState &s)
         {
@@ -1763,11 +1815,13 @@ void SettingsScreen::show(Tui &tui)
         };
 
         Component webcamCheckbox = Checkbox("Use webcam as a video source", &m_use_webcam, cbOpt);
+        Component cameraDropdown = Dropdown(&m_cameraNames, &m_selectedCameraIndex);
 
         auto container = Container::Vertical({
             inputPath,
             browseButton,
             webcamCheckbox,
+            cameraDropdown,
             inputFps,
             inputChar,
             strategyDropdown,
@@ -1783,11 +1837,13 @@ void SettingsScreen::show(Tui &tui)
             Element fpsRow   = hbox({text(" Target FPS:     ") | color(Color::GrayLight), inputFps->Render()});
             Element charRow  = hbox({text(" Fill Character: ") | color(Color::GrayLight), inputChar->Render()});
             Element stratRow = hbox({text(" Strategy:       ") | color(Color::GrayLight), strategyDropdown->Render()});
+            Element indexRow = hbox({text(" Source Camera:  ") | color(Color::GrayLight), cameraDropdown->Render()});
             
             Element content = vbox({
                 videoRow,
                 browseRow,
                 webcamRow,
+                indexRow,
                 fpsRow,
                 charRow,
                 stratRow,
@@ -1857,6 +1913,17 @@ SettingsScreen::SettingsScreen()
         m_fill_char = ".";
     }
     m_use_webcam = ConfigManager::GetUseWebcam();
+
+    this->m_cameraNames = getAvailableCameras();
+    
+    std::string camStr = ConfigManager::getValFromSettings("camera_index");
+    if (!camStr.empty()) {
+        try { m_selectedCameraIndex = std::stoi(camStr); } catch (...) { m_selectedCameraIndex = 0; }
+    }
+    // Pojistka proti pĂˇdu (napĹ™. kdyĹľ kameru odpojĂ­Ĺˇ)
+    if (m_selectedCameraIndex < 0 || m_selectedCameraIndex >= static_cast<int>(m_cameraNames.size())) {
+        m_selectedCameraIndex = 0;
+    }
 }
 
 
@@ -1957,44 +2024,181 @@ FILE: C:\Users\Kijonka\cvpk\projekt\include\audio\AudioEngine.h
 #pragma once
 #include "audio/miniaudio.h"
 #include <vector>
+#include <cmath>
 
+// =============================================================================
+//  COMB FILTER  â€“ zĂˇklad Freeverb-style reverbu
+//  ParalelnÄ› zapojenĂ© comb filtry dĂˇvajĂ­ hustotu a "tÄ›lnatost" dozvuku.
+//  L a R kanĂˇly majĂ­ zĂˇmÄ›rnÄ› rĹŻznĂ© dĂ©lky â†’ pĹ™irozenĂ˝ stereo spread.
+// =============================================================================
+struct CombFilter
+{
+    std::vector<float> bufL, bufR;
+    int   idxL     = 0,    idxR     = 0;
+    float dampL    = 0.0f, dampR    = 0.0f; // LPF stav ve zpÄ›tnĂ© vazbÄ›
+    float feedback = 0.84f;  // ovladatelnĂ© zvenku (shimmer mÄ›nĂ­ dĂ©lku dozvuku)
+    float damp     = 0.20f;  // HF tlumenĂ­: analogovĂ© teplo, ne digitĂˇlnĂ­ ping
+
+    void init(int sizeL, int sizeR)
+    {
+        bufL.assign(sizeL, 0.0f);
+        bufR.assign(sizeR, 0.0f);
+    }
+
+    float processL(float in)
+    {
+        float out      = bufL[idxL];
+        float filtered = out * (1.0f - damp) + dampL * damp;
+        dampL          = filtered;
+        bufL[idxL]     = in + filtered * feedback;
+        idxL           = (idxL + 1 >= static_cast<int>(bufL.size())) ? 0 : idxL + 1;
+        return out;
+    }
+
+    float processR(float in)
+    {
+        float out      = bufR[idxR];
+        float filtered = out * (1.0f - damp) + dampR * damp;
+        dampR          = filtered;
+        bufR[idxR]     = in + filtered * feedback;
+        idxR           = (idxR + 1 >= static_cast<int>(bufR.size())) ? 0 : idxR + 1;
+        return out;
+    }
+};
+
+// =============================================================================
+//  ALL-PASS FILTER  â€“ difĂşznĂ­ vrstva Freeverb-style reverbu
+//  RozmazĂˇvĂˇ hrany dozvuku, vĂ˝sledek znĂ­ jako skuteÄŤnĂ˝ prostor.
+// =============================================================================
+struct AllpassFilter
+{
+    std::vector<float> bufL, bufR;
+    int   idxL     = 0,    idxR     = 0;
+    float feedback = 0.5f;
+
+    void init(int sizeL, int sizeR)
+    {
+        bufL.assign(sizeL, 0.0f);
+        bufR.assign(sizeR, 0.0f);
+    }
+
+    float processL(float in)
+    {
+        float bufOut = bufL[idxL];
+        float out    = -in + bufOut;
+        bufL[idxL]   = in + bufOut * feedback;
+        idxL         = (idxL + 1 >= static_cast<int>(bufL.size())) ? 0 : idxL + 1;
+        return out;
+    }
+
+    float processR(float in)
+    {
+        float bufOut = bufR[idxR];
+        float out    = -in + bufOut;
+        bufR[idxR]   = in + bufOut * feedback;
+        idxR         = (idxR + 1 >= static_cast<int>(bufR.size())) ? 0 : idxR + 1;
+        return out;
+    }
+};
+
+// =============================================================================
+//  AUDIO ENGINE
+// =============================================================================
+/**
+ * @class AudioEngine
+ * @brief Real-time 12-hlasovĂ˝ ambientnĂ­ syntezĂˇtor pro ASCII art instalaci.
+ *
+ * @details
+ * Generuje "Wall of Sound" inspirovanĂ˝ Sigur RĂłs / Slowdive:
+ *  - Triangle vlny pro sub-bass a bass (teplo)
+ *  - Sawtooth vlny pro stĹ™ednĂ­ harmonie (filtrovanĂ© na hedvĂˇbnĂ© smyÄŤce)
+ *  - Sine vlny pro shimmer (oktĂˇvy a nĂłny)
+ *
+ * SignĂˇlovĂ˝ Ĺ™etÄ›zec (per-sample):
+ *   mix 12 hlasĹŻ â†’ tanh soft-clip â†’ 2-pole Moog LPF â†’ Freeverb reverb â†’ M/S stereo
+ *
+ * VĹˇechny parametry majĂ­ slew limitery â†’ ĹľĂˇdnĂ© skoky, vĹˇe "pluje".
+ * Pohyb (motionRatio) otevĂ­rĂˇ LPF filtr, roztaĹľenĂ© ruce (stereoWidth)
+ * otvĂ­rajĂ­ stereo pole a prodluĹľujĂ­ reverb.
+ * TichĂˇ scĂ©na = tichĂ˝ drone, nikdy absolutnĂ­ ticho.
+ */
 class AudioEngine
 {
 private:
     ma_device m_device;
-    
-    // ZvedĂˇme na 12 hlasĹŻ pro absolutnĂ­ "Wall of Sound"
+
     static const int NUM_VOICES = 12;
-    ma_waveform m_voices[NUM_VOICES];
+    ma_waveform        m_voices[NUM_VOICES];
     std::vector<float> m_mixBuffers[NUM_VOICES];
+    bool               m_isInitialized = false;
 
-    bool m_isInitialized = false;
-
-    float m_targetFreq = 130.81f;
-    float m_currentFreq = 130.81f;
-    float m_targetVolume = 0.0f;
-    float m_currentVolume = 0.0f;
+    float m_targetVolHigh = 0.0f, m_currentVolHigh = 0.0f;
+    float m_targetVolMid  = 0.0f, m_currentVolMid  = 0.0f;
+    float m_targetVolLow  = 0.0f, m_currentVolLow  = 0.0f;
+    // --- CĂ­lovĂ© hodnoty (zapisuje hlavnĂ­ vlĂˇkno) ---
+    float m_targetFreq    = 130.81f;
+    float m_targetVolume  = 0.0f;
     float m_targetShimmer = 0.0f;
-    float m_currentShimmer = 0.0f;
     float m_targetDistort = 0.0f;
+    float m_targetCutoff  = 0.0f;
+    float m_targetWidth   = 0.0f;
+
+    // --- AktuĂˇlnĂ­ hodnoty (slew-limited, pouze v audio callbacku) ---
+    float m_currentFreq    = 130.81f;
+    float m_currentVolume  = 0.0f;
+    float m_currentShimmer = 0.0f;
     float m_currentDistort = 0.0f;
-    float m_targetCutoff = 0.0f;
-    float m_currentCutoff = 0.0f;
+    float m_currentCutoff  = 0.0f;
+    float m_currentWidth   = 0.0f;
 
     double m_timeEngine = 0.0;
 
-    // DvojitĂ˝ (2-pole) Low-Pass filter pre hlbĹˇĂ­, analogovĂ˝ zvuk
+    // --- 2-pole Moog-style low-pass filter ---
     float m_lpf1_L = 0.0f, m_lpf2_L = 0.0f;
     float m_lpf1_R = 0.0f, m_lpf2_R = 0.0f;
 
-    static void data_callback(ma_device* pDevice, void* pOutput, const void* pInput, ma_uint32 frameCount);
+    // --- Freeverb-style stereo reverb (4 comb + 2 allpass) ---
+    CombFilter    m_comb[4];
+    AllpassFilter m_ap[2];
+
+    static void data_callback(ma_device* pDevice, void* pOutput,
+                               const void* pInput, ma_uint32 frameCount);
+
+    /**
+     * @brief tanh soft-clip waveshaper pro analogovĂ© zkreslenĂ­.
+     * @param x    VstupnĂ­ vzorek.
+     * @param drive Intenzita 0â€“1 (basy se "lepĂ­", high-end zmizĂ­).
+     * @return     ZkreslenĂ˝ vzorek normalizovanĂ˝ na Â±1.
+     */
+    static float softClip(float x, float drive)
+    {
+        return tanhf(x * (1.0f + drive * 5.0f)) / (1.0f + drive * 0.5f);
+    }
 
 public:
-    AudioEngine() = default;
+    AudioEngine()  = default;
     ~AudioEngine();
 
+    /**
+     * @brief Inicializuje audio zaĹ™Ă­zenĂ­, hlasy a reverb buffery.
+     * @return true pĹ™i ĂşspÄ›chu.
+     */
     bool init();
-    void updateTheremin(float pitchRatio, float melodyVolume, float shimmerVolume, float distortVolume, float motionRatio);
+
+    /**
+     * @brief PĹ™edĂˇ vĂ˝sledky vizuĂˇlnĂ­ analĂ˝zy ASCII bufferu do syntezĂˇtoru.
+     *
+     * @param pitchRatio    0â€“1  NejvyĹˇĹˇĂ­ bod v obraze â†’ index v LydickĂ© stupnici.
+     * @param melodyVolume  0â€“1  PodĂ­l edge znakĹŻ  â†’ hlasitost harmonickĂ© vrstvy.
+     * @param shimmerVolume 0â€“1  RozpaĹľenĂ­ + filler znaky â†’ dĂ©lka a vĂ˝Ĺˇka reverbu.
+     * @param distortVolume 0â€“1  PodĂ­l hmotnĂ˝ch znakĹŻ (@,#) â†’ bas + zkreslenĂ­.
+     * @param motionRatio   0â€“1  PodĂ­l zmÄ›nÄ›nĂ˝ch pixelĹŻ â†’ otevĹ™enĂ­ LPF filtru.
+     * @param stereoWidth   0â€“1  FyzickĂ© rozpaĹľenĂ­ rukou â†’ ĹˇĂ­Ĺ™e stereo pole.
+     */
+    void updateTheremin(float pitchRatio, float melodyVolume, float shimmerVolume,
+                        float distortVolume, float motionRatio, float stereoWidth);
+
+    void updateTheremin(float pitchRatio, float volHigh, float volMid, float volLow, float filterMotion, float stereoWidth);
 };
 
 
@@ -97893,7 +98097,7 @@ FILE: C:\Users\Kijonka\cvpk\projekt\include\core\AsciiEngine.h
 /**
  * @class AsciiEngine
  * @brief Core engine responsible for reading video frames, processing them, and rendering ASCII art.
- * * Utilizes a multi-threaded producer-consumer pattern. The producer thread reads frames 
+ * * Utilizes a multi-threaded producer-consumer pattern. The producer thread reads frames
  * via OpenCV, while the main thread applies the active IRenderStrategy and outputs to the terminal.
  */
 class AsciiEngine
@@ -97905,7 +98109,7 @@ public:
     bool init(const std::string &videoPath);
     /**
      * @brief initializes the engine for webcam input. Opens the default webcam and sets necessary properties.
-     * 
+     *
      * @return true webcam successfully opened and initialized
      * @return false failed to access webcam or set properties
      */
@@ -97913,44 +98117,45 @@ public:
 
     /**
      * @brief producer task that continuously reads frames from the video source and pushes them into a thread-safe queue for processing.
-     * 
+     *
      */
     void frameProducerTask();
 
     /**
      * @brief the main loop of the engine. It continuously fetches frames from the queue, processes them using the active IRenderStrategy, and renders the ASCII art to the terminal. It also handles user input for dynamic property adjustments and strategy switching.
-     * 
+     *
      */
     void play();
 
 private:
-    cv::VideoCapture m_cap;                  ///< OpenCV video capture object (handles both files and webcam).
+    cv::VideoCapture m_cap;                       ///< OpenCV video capture object (handles both files and webcam).
     std::vector<ImageUtils::Pixel> m_frameBuffer; ///< 1D array representing the 2D terminal screen.
-    int m_width;                             ///< Current terminal width in characters.
-    int m_height;                            ///< Current terminal height in characters.
-    std::thread m_videoProcessingThread;     ///< Background thread executing the frame producer task.
-    std::queue<cv::Mat> m_frames;            ///< Shared queue containing decoded video frames.
-    std::mutex m_queueMutex;                 ///< Mutex to protect access to the frame queue.
-    double m_aspectRatio;                    ///< Original aspect ratio of the video source.
+    int m_width;                                  ///< Current terminal width in characters.
+    int m_height;                                 ///< Current terminal height in characters.
+    std::thread m_videoProcessingThread;          ///< Background thread executing the frame producer task.
+    std::queue<cv::Mat> m_frames;                 ///< Shared queue containing decoded video frames.
+    std::mutex m_queueMutex;                      ///< Mutex to protect access to the frame queue.
+    double m_aspectRatio;                         ///< Original aspect ratio of the video source.
 
-    //producer-consumer synchronization
-    std::atomic<bool> m_isRunning;           ///< Atomic flag indicating if the playback is currently active.
-    std::condition_variable m_frameReady;    ///< Signaled when a new frame is added to the queue.
-    std::condition_variable m_queueNotFull;  ///< Signaled when a frame is popped, meaning space is available.
-    const size_t MAX_QUEUE_SIZE = 30;        ///< Maximum number of frames held in memory.
+    // producer-consumer synchronization
+    std::atomic<bool> m_isRunning;          ///< Atomic flag indicating if the playback is currently active.
+    std::condition_variable m_frameReady;   ///< Signaled when a new frame is added to the queue.
+    std::condition_variable m_queueNotFull; ///< Signaled when a frame is popped, meaning space is available.
+    const size_t MAX_QUEUE_SIZE = 30;       ///< Maximum number of frames held in memory.
 
-    bool m_isLiveStream = false;             ///< Flag indicating if the source is a live webcam feed.
+    bool m_isLiveStream = false; ///< Flag indicating if the source is a live webcam feed.
 
     std::unique_ptr<IRenderStrategy> m_currentStrategy; ///< Exclusively owned active rendering strategy.
 
+    std::vector<Property> m_activeProperties; ///< List of adjustable properties for the active strategy.
+    int m_selectedPropertyIndex = 0;          ///< Index of the currently highlighted property in the HUD.
+    int m_menuStartIndex = 0;                 ///< Index of the first visible property in the HUD (for scrolling).
 
-    std::vector<Property> m_activeProperties;///< List of adjustable properties for the active strategy.
-    int m_selectedPropertyIndex = 0;         ///< Index of the currently highlighted property in the HUD.
-    int m_menuStartIndex = 0;                ///< Index of the first visible property in the HUD (for scrolling).
-
-
-    AudioEngine m_audioEngine; ///< Manages audio output, generating sound based on video properties for an interactive experience.
-    std::vector<ImageUtils::Pixel> m_prevFrameBuffer; 
+    float m_smoothedMotion = 0.0f; ///< ExponenciĂˇlnÄ› vyhlazenĂˇ intenzita pohybu pro audio engine.
+    AudioEngine m_audioEngine;     ///< Manages audio output, generating sound based on video properties for an interactive experience.
+    std::vector<ImageUtils::Pixel> m_prevFrameBuffer;
+    float m_motionZones[3] = {0.0f, 0.0f, 0.0f}; // [0]=dole [1]=stĹ™ed [2]=nahoĹ™e
+    float m_motionPitchTarget = 0.3f;            // posledni znama vyska pohybu
     /**
      * @brief Reads user configuration, initializes the rendering strategy, and sets up terminal bounds.
      * @return true if configuration was successfully applied.
@@ -97968,38 +98173,38 @@ private:
     cv::Mat fetchFrameFromQueue();
     /**
      * @brief processes a single video frame using the active IRenderStrategy.
-     * 
+     *
      * @param frame The input video frame to be processed.
      */
     void processFrameToBuffer(const cv::Mat &frame);
     /**
      * @brief Renders the current frame buffer to the terminal, applying ANSI color codes if enabled.
      *  Also handles the display of the HUD with active properties and highlights the selected one.
-     * 
+     *
      */
     void renderBuffer();
     /**
      * @brief not implemented yet, but will be responsible for synchronizing the frame output with the video's original framerate.
-     * 
+     *
      */
     void syncFramerate();
     /**
      * @brief Checks for user input without blocking the main thread.
      *  Handles quitting, property navigation, and adjustments. Updates the active strategy's properties based on user input.
-     * 
+     *
      */
     void checkUserInput();
     /**
      * @brief Set the Strategy object to be used for rendering frames.
      *  using unique_ptr for automatic memory management.
      *  Also updates the active properties list for the HUD.
-     * 
+     *
      * @param newStrategy Name of the new strategy to switch to. The StrategiesFactory will create the appropriate object.
      */
     void setStrategy(std::string newStrategy);
     /**
      * @brief Renders the heads-up display at the bottom of the terminal, showing active properties of the current strategy.
-     * 
+     *
      */
     void renderHUD();
 
@@ -98013,7 +98218,7 @@ private:
 
     /**
      * @brief Restores the terminal to its default canonical mode.
-     * * Re-enables line buffering and echoing so the terminal behaves normally 
+     * * Re-enables line buffering and echoing so the terminal behaves normally
      * after the engine finishes playback.
      */
     void disableRawMode();
@@ -98841,6 +99046,8 @@ private:
     std::string m_target_fps;///< Desired frames per second for playback (stored as string for direct binding to input field).(NOT IMPLEMENTED YET)
     std::string m_fill_char;///< Character used for filling edge detection blank areas.
     bool m_use_webcam;///< Flag indicating whether to use the webcam.
+    std::vector<std::string> m_cameraNames;
+    int m_selectedCameraIndex = 0;
 
     std::vector<std::string> m_allStrategies; ///< List of all available rendering strategies for the dropdown menu.
     int m_selectedStrategyIndex;///< Index of the currently selected rendering strategy in the dropdown menu.
@@ -99142,7 +99349,8 @@ FILE: C:\Users\Kijonka\cvpk\projekt\settings.conf
 use_webcam=true
 video_path=C:\Users\Kijonka\cvpk\projekt\VideoAssets\Matrix.mp4
 target_fps=30
-render_strategy=Perceptual Grayscale
+render_strategy=Edge Detection (Sobel)
 fill_char= 
+camera_index=0
 
 

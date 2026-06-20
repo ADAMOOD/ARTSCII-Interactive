@@ -89,11 +89,18 @@ bool AsciiEngine::init()
 {
     m_isLiveStream = true;
 
+    // --- Načtení indexu kamery z nastavení ---
+    std::string camStr = ConfigManager::getValFromSettings("camera_index");
+    int camIndex = 0; // Výchozí pojistka
+    if (!camStr.empty()) {
+        try { camIndex = std::stoi(camStr); } catch (...) {} // Ochrana kdyby tam někdo napsal písmena
+    }
+
 // --- multiplatform opening of webcam ---
 #ifdef _WIN32
-    m_cap.open(0, cv::CAP_MSMF);
+    m_cap.open(camIndex, cv::CAP_MSMF);
 #else
-    m_cap.open(0, cv::CAP_V4L2);
+    m_cap.open(camIndex, cv::CAP_V4L2);
 #endif
     // ---------------------------------------------
 
@@ -201,105 +208,73 @@ void AsciiEngine::play()
 
         processFrameToBuffer(frame);
         renderBuffer();
-        // ==========================================
-        // --- TEXTUROVÁ A KINETICKÁ ANALÝZA ---
-        // ==========================================
-        int topmostY = m_height; // Sledujeme nejvyšší bod (ruce nad hlavou)
+       
+// ====================================================================
+        // 3-ZÓNOVÁ MOTION DELTA A ANALÝZA POHYBU
+        // ====================================================================
+        int motionTop = 0, motionMid = 0, motionBot = 0;
+        int totalMotion = 0;
+        long long motionYSum = 0;
         int minX = m_width, maxX = 0;
 
-        int edgeCount = 0;   // Řídí hlasitost hlavní melodie
-        int massCount = 0;   // Řídí zkreslený (Distorted) bas
-        int fillerCount = 0; // Řídí daleký vysoký Reverb (Shimmer)
-
-        for (int y = 0; y < m_height; ++y)
-        {
-            for (int x = 0; x < m_width; ++x)
-            {
-                char c = m_frameBuffer[y * m_width + x].symbol;
-
-                if (c == ' ')
-                    continue; // Ignorujeme prázdno
-
-                // 1. Detekce těžké hmoty (Stíny, obličej blízko kamery)
-                if (c == '@' || c == '#' || c == '%' || c == 'W' || c == 'M' || c == '8')
-                {
-                    massCount++;
-                }
-                // 2. Detekce hran (Obrysy postavy, pohyblivé části)
-                else if (c == '/' || c == '\\' || c == '|' || c == '-' || c == '+' || c == '=' || c == 'I')
-                {
-                    edgeCount++;
-                }
-                // 3. Detekce výplně / šumu (Když uživatel nastaví fillChar na '*')
-                else if (c == '*' || c == ':' || c == '.' || c == '~' || c == ',')
-                {
-                    fillerCount++;
-                }
-
-                // Hledáme okraje a nejvyšší bod pro melodii a rozpažení
-                if (c != '.' && c != ':' && c != ',')
-                { // Drobný šum ignorujeme pro pohyb
-                    if (y < topmostY)
-                        topmostY = y;
-                    if (x < minX)
-                        minX = x;
-                    if (x > maxX)
-                        maxX = x;
-                }
-            }
-        }
-
-        // --- PŘEVOD NA ZVUKOVÉ PARAMETRY ---
-        float pitchRatio = 0.5f;
-        float melodyVol = 0.0f;
-        float distortVol = 0.0f;
-        float shimmerVol = 0.0f;
-
-        int totalArea = m_width * m_height;
-
-        if (maxX > minX && topmostY < m_height)
-        {
-            // MELODIE: Nyní reaguje okamžitě na nejvyšší bod! Zvedneš ruku -> tón letí nahoru.
-            pitchRatio = 1.0f - ((float)topmostY / m_height);
-
-            // HLASITOST MELODIE: Podle toho, kolik je na obrazovce hran
-            melodyVol = std::min(1.0f, (float)edgeCount / (totalArea * 0.05f));
-
-            // ZKRESLENÝ BAS: Nastupuje, když je na obrazovce hodně "těžkých" znaků
-            distortVol = std::min(1.0f, (float)massCount / (totalArea * 0.1f));
-
-            // SHIMMER / REVERB: Kombinace rozpažení rukou a množství výplňových znaků (*)
-            float personWidth = (float)(maxX - minX) / m_width;
-            float armsSpread = std::clamp((personWidth - 0.2f) / 0.6f, 0.0f, 1.0f);
-            float fillerDensity = std::min(1.0f, (float)fillerCount / (totalArea * 0.2f));
-
-            shimmerVol = std::max(armsSpread, fillerDensity);
-        }
-        // ==========================================
-        // --- DETEKCIA POHYBU (MOTION DELTA) ---
-        // ==========================================
-        int motionCount = 0;
         if (!m_prevFrameBuffer.empty() && m_prevFrameBuffer.size() == m_frameBuffer.size())
         {
-            // Porovnáme aktuálny buffer s predchádzajúcim. Koľko znakov sa zmenilo?
-            for (size_t i = 0; i < m_frameBuffer.size(); ++i)
+            for (int y = 0; y < m_height; ++y)
             {
-                if (m_frameBuffer[i].symbol != m_prevFrameBuffer[i].symbol)
+                for (int x = 0; x < m_width; ++x)
                 {
-                    motionCount++;
+                    int i = y * m_width + x;
+                    if (m_frameBuffer[i].symbol != m_prevFrameBuffer[i].symbol)
+                    {
+                        totalMotion++;
+                        motionYSum += y; // Sčítáme pozice pohybu pro výšku tónu
+                        
+                        if (x < minX) minX = x;
+                        if (x > maxX) maxX = x;
+
+                        // ROZKOUSKOVÁNÍ OBRAZU NA TŘETINY
+                        if (y < m_height / 3) {
+                            motionTop++;
+                        } else if (y < (m_height * 2) / 3) {
+                            motionMid++;
+                        } else {
+                            motionBot++;
+                        }
+                    }
                 }
             }
         }
-        // Uložíme si aktuálny frame pre ďalšie kolo
         m_prevFrameBuffer = m_frameBuffer;
 
-        // Vypočítame intenzitu pohybu (už 1.5% zmena obrazovky otvorí filter na maximum!)
-        float motionRatio = std::min(1.0f, (float)motionCount / (totalArea * 0.015f));
+        // ====================================================================
+        // PŘEVOD NA ZVUKOVÉ PARAMETRY (MNOHEM AGRESIVNĚJŠÍ)
+        // ====================================================================
+        
+        // 1. DYNAMICKÝ TÓN: Místo celého obrazu ho určuje TĚŽIŠTĚ POHYBU. 
+        // Kopneš nohou = hluboký tón. Mávneš rukou nahoře = vysoký tón.
+        static float s_lastPitchRatio = 0.5f; 
+        float pitchRatio = s_lastPitchRatio;
+        if (totalMotion > 10) { 
+            float avgMotionY = (float)motionYSum / totalMotion;
+            pitchRatio = 1.0f - (avgMotionY / m_height);
+            s_lastPitchRatio = pitchRatio; // Pamatuje si tón, když se zastavíš
+        }
 
-        // Pošleme 5 parametrov do zvukového enginu!
-        m_audioEngine.updateTheremin(pitchRatio, melodyVol, shimmerVol, distortVol, motionRatio);
+        // 2. HLASITOSTI ZÓN: Pouhých 25 změněných znaků v zóně probudí daný nástroj na maximum!
+        float volHigh = std::min(1.0f, (float)motionTop / 25.0f);
+        float volMid  = std::min(1.0f, (float)motionMid / 35.0f);
+        float volLow  = std::min(1.0f, (float)motionBot / 25.0f);
 
-        // ==========================================
+        // 3. STEREO A FILTRY
+        float rawMotion = std::min(1.0f, static_cast<float>(totalMotion) / 60.0f);
+        m_smoothedMotion += (rawMotion - m_smoothedMotion) * 0.25f;
+
+        float personWidth = (maxX > minX) ? static_cast<float>(maxX - minX) / m_width : 0.0f;
+        float stereoWidth = std::clamp((personWidth - 0.2f) / 0.6f, 0.0f, 1.0f);
+
+        // Odeslání všech 6 dynamických parametrů!
+        m_audioEngine.updateTheremin(pitchRatio, volHigh, volMid, volLow, m_smoothedMotion, stereoWidth);
+ 
 
         renderHUD();
         syncFramerate();
