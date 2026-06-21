@@ -8,7 +8,7 @@ std::vector<Property> AbstractRenderStrategy::getProperties()
     if (m_useColor) 
     {
         properties.push_back({"8-bit Colors", PropertyType::BOOLEAN, m_use8BitColor ? 1.0f : 0.0f, 1.0f, 0.0f, 1.0f});
-        properties.push_back({"Color Tolerance", PropertyType::FLOAT, m_colorTolerance, 5.0f, 0.0f, 150.0f});
+        properties.push_back({"Color Tolerance", PropertyType::FLOAT, m_colorTolerance, 5.0f, 0.0f, 300.0f});
     }
     return properties;
 }

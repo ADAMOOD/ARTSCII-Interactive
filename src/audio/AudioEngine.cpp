@@ -2,189 +2,267 @@
 #include <iostream>
 #include <algorithm>
 #include <cmath>
-#include <random>
+#include <cstdlib>
 
-// Převodník z MIDI noty na Frekvenci (Herz)
-float AudioEngine::midiToFreq(float midiNote) {
-    return 440.0f * std::pow(2.0f, (midiNote - 69.0f) / 12.0f);
+float AudioEngine::midiToFreq(float m) {
+    return 440.0f * std::pow(2.0f, (m - 69.0f) / 12.0f);
 }
 
 // =============================================================================
-// GENERÁTOR AKORDŮ A ČASU (Hudební mozek)
+//  16 AKORDOVÝCH TVARŮ  (semitóny od rootu)
+// =============================================================================
+static const int CHORD_SHAPES[16][5] = {
+    { 4,  7, 11, 14, 19},  // Maj9
+    { 4,  7, 11, 14, 21},  // Maj13
+    { 4,  7,  9, 14, 21},  // Maj6/9
+    { 4,  7, 11, 18, 21},  // Maj9/11
+
+    { 3,  7, 10, 14, 17},  // Min9/11  — Sigur Rós
+    { 3,  7, 10, 17, 22},  // Min11+
+    { 3,  7,  9, 14, 17},  // Min6/9
+    { 3,  7, 10, 14, 21},  // Min9/13
+
+    { 2,  7, 14, 19, 21},  // Sus2+    — Hoppipolla
+    { 5,  7, 14, 17, 22},  // Sus4+    — anthem
+    { 2,  7, 11, 14, 19},  // Sus2/Maj7
+    { 5,  7, 10, 14, 19},  // Sus4/Min7
+
+    { 2,  6,  9, 14, 21},  // Lydian
+    { 3,  7, 10, 15, 19},  // Dorian
+    { 4,  7,  9, 14, 18},  // Mixolydian
+    { 3,  6, 10, 14, 20},  // Half-dim9
+};
+
+static const int ROOT_NOTES[] = {38, 40, 41, 43, 45, 47, 48, 50};
+
+// =============================================================================
+//  GENERÁTOR AKORDŮ
 // =============================================================================
 void AudioEngine::generateNextChord()
 {
-    // Základní noty, které k sobě pěkně ladí (D, E, F, G, A, C)
-    static int lastRoot = 38;
-    int rootNotes[] = { 38, 40, 41, 43, 45, 48 }; 
-    int root = rootNotes[rand() % 6];
+    if (rand() % 100 >= 40)
+        m_curRoot = ROOT_NOTES[rand() % 8];
 
-    // HUDENÍ KOUZLO: 40% šance, že bas zůstane stejný a změní se jen vrchní barva akordu!
-    // Vytváří to nádherné, plynulé "nebeské" přechody.
-    if ((rand() % 100) < 40) {
-        root = lastRoot;
-    }
-    lastRoot = root;
+    m_curShapeIdx = rand() % 16;
+    const int* s  = CHORD_SHAPES[m_curShapeIdx];
 
-    // Nádherné, melancholické a zasněné akordy (posuny vůči kořenové notě)
-    std::vector<std::vector<int>> chordShapes = {
-        {0, 4, 7, 11, 14}, // Maj9 (Krásný, snový, optimistický)
-        {0, 3, 7, 10, 14}, // Min9 (Smutný, hluboký)
-        {0, 5, 7, 10, 15}, // Min11 (Filmový, tajemný)
-        {0, 2, 7, 14, 19}, // Sus2/add9 (Velmi otevřený, levitující)
-        {0, 5, 7, 14, 17}  // Sus4 (Sigur Rós klasika)
+    m_targetFreqs[0]  = midiToFreq(m_curRoot - 24);
+    m_targetFreqs[1]  = midiToFreq(m_curRoot - 24) * 1.0015f;
+    m_targetFreqs[2]  = midiToFreq(m_curRoot - 12);
+    m_targetFreqs[3]  = midiToFreq(m_curRoot + s[0] - 12);
+    m_targetFreqs[4]  = midiToFreq(m_curRoot);
+    m_targetFreqs[5]  = midiToFreq(m_curRoot + s[0]);
+    m_targetFreqs[6]  = midiToFreq(m_curRoot + s[1]);
+    m_targetFreqs[7]  = midiToFreq(m_curRoot + s[2]);
+    m_targetFreqs[8]  = midiToFreq(m_curRoot + s[3]);
+    m_targetFreqs[9]  = midiToFreq(m_curRoot + 12);
+    m_targetFreqs[10] = midiToFreq(m_curRoot + s[1] + 12);
+
+    int melodyPool[] = {
+        m_curRoot + s[4],
+        m_curRoot + s[3] + 7,
+        m_curRoot + 24,
+        m_curRoot + s[2] + 12,
     };
-    
-    auto shape = chordShapes[rand() % chordShapes.size()];
+    m_targetFreqs[11] = midiToFreq(melodyPool[rand() % 4]);
 
-    // ROZLOŽENÍ 12 HLASŮ DO OBŘÍHO PROSTORU (Voicing)
-    // Basy
-    m_targetFreqs[0] = midiToFreq(root - 12);     
-    m_targetFreqs[1] = midiToFreq(root - 12) * 1.002f; 
-    
-    // Tělo akordu (středy)
-    m_targetFreqs[2] = midiToFreq(root);
-    m_targetFreqs[3] = midiToFreq(root) * 0.995f; 
-    m_targetFreqs[4] = midiToFreq(root + shape[1]);
-    m_targetFreqs[5] = midiToFreq(root + shape[2]);
-    m_targetFreqs[6] = midiToFreq(root + shape[2]) * 1.008f;
-    
-    // Výšky a barva (Micro-harmonies)
-    m_targetFreqs[7] = midiToFreq(root + shape[3]); 
-    m_targetFreqs[8] = midiToFreq(root + shape[4]);
-    m_targetFreqs[9] = midiToFreq(root + shape[4]) * 0.990f;
-    
-    // Andělský prach úplně nahoře (Shimmer)
-    m_targetFreqs[10] = midiToFreq(root + shape[1] + 12);
-    m_targetFreqs[11] = midiToFreq(root + shape[4] + 12);
-
-    // Náhodné, ale silnější hlasitosti, ať zvuk nevymírá
-    for(int i = 0; i < NUM_VOICES; i++) {
-        m_targetVols[i] = 0.08f + static_cast<float>(rand() % 100) / 1500.0f;
-    }
-    // Basy drží stabilitu
-    m_targetVols[0] = 0.30f; 
-    m_targetVols[1] = 0.30f;
+    m_targetVols[0] = 0.22f; m_targetVols[1] = 0.20f;
+    m_targetVols[2] = 0.14f; m_targetVols[3] = 0.09f;
+    m_targetVols[4] = 0.08f; m_targetVols[5] = 0.08f;
+    m_targetVols[6] = 0.07f; m_targetVols[7] = 0.07f;
+    m_targetVols[8] = 0.06f; m_targetVols[9] = 0.06f;
+    m_targetVols[10]= 0.05f; m_targetVols[11]= 0.07f;
 }
 
-void AudioEngine::updateTheremin(float pitchRatio, float volHigh, float volMid, float volLow, float filterMotion, float stereoWidth)
+// =============================================================================
+//  AUDIO CALLBACK
+// =============================================================================
+void AudioEngine::data_callback(ma_device* pDevice, void* pOutput,
+                                  const void* /*pInput*/, ma_uint32 frameCount)
+{
+    AudioEngine* e = (AudioEngine*)pDevice->pUserData;
+    e->m_timeEngine += (double)frameCount / 48000.0;
+
+    // ─────────────────────────────────────────────────────────────────────────
+    //  SLEW LIMITERY — OPRAVA HLAVNÍHO BUGU
+    //
+    //  DŘÍVE: 0.001–0.012  → přeladění trvalo 10–50 sekund, slyšet NIC
+    //  NYNÍ:  0.04–0.10    → přeladění za 0.5–3 sekundy, slyšet VŽDY
+    //
+    //  Výpočet: při 94 callbacků/s, aby hlas dosáhl 99 % nové hodnoty za T sekund:
+    //    rate = 1 - 0.01^(1 / (T * 94))
+    //    T=0.5s → rate ≈ 0.095   T=1s → rate ≈ 0.049   T=2s → rate ≈ 0.024
+    // ─────────────────────────────────────────────────────────────────────────
+    static const float FREQ_SLEW[12] = {
+        0.08f,  // [0]  sub-bas:   T≈0.7s  — kotví rychle
+        0.08f,  // [1]  sub-bas 2: T≈0.7s
+        0.05f,  // [2]  bas:       T≈1s    — usadí se za vteřinu
+        0.04f,  // [3]  mid-bas:   T≈1.2s
+        0.03f,  // [4]  střed 1:   T≈1.7s  — plynulé sweep
+        0.03f,  // [5]  střed 2
+        0.025f, // [6]  střed 3:   T≈2s
+        0.025f, // [7]  střed 4
+        0.018f, // [8]  barva:     T≈2.8s  — pomalu se přelévá
+        0.015f, // [9]  oktáva:    T≈3.2s
+        0.010f, // [10] shimmer:   T≈5s    — vznáší se
+        0.020f, // [11] melodie:   T≈2.5s  — slyšitelný ebow glide
+    };
+
+    for (int i = 0; i < 12; ++i) {
+        e->m_currentFreqs[i] += (e->m_targetFreqs[i] - e->m_currentFreqs[i]) * FREQ_SLEW[i];
+        e->m_currentVols[i]  += (e->m_targetVols[i]  - e->m_currentVols[i])  * 0.015f;
+    }
+
+    for (int i = 0; i < 12; ++i) {
+        float lfoRate = 0.05f + i * 0.013f;
+        float lfo1 = sinf((float)e->m_timeEngine * lfoRate);
+        float lfo2 = sinf((float)e->m_timeEngine * lfoRate * 1.618f) * 0.25f;
+        float lfo  = 0.70f + 0.30f * (lfo1 + lfo2);
+
+        ma_waveform_set_frequency(&e->m_voices[i], e->m_currentFreqs[i]);
+        ma_waveform_set_amplitude(&e->m_voices[i], (double)(e->m_currentVols[i] * lfo));
+    }
+
+    float* pOut = (float*)pOutput;
+    ma_waveform_read_pcm_frames(&e->m_voices[0], pOut, frameCount, NULL);
+    for (int i = 1; i < 12; ++i)
+        ma_waveform_read_pcm_frames(&e->m_voices[i], e->m_mixBuffers[i].data(), frameCount, NULL);
+
+    // ─────────────────────────────────────────────────────────────────────────
+    //  LPF: mírně otevřenější (0.04–0.07) než dřív (0.025–0.037)
+    //  Harmoniky jsou víc slyšet → změny akordů jsou výrazné
+    // ─────────────────────────────────────────────────────────────────────────
+    float filterLFO = 0.048f + 0.018f * sinf((float)e->m_timeEngine * 0.07f);
+
+    for (ma_uint32 n = 0; n < frameCount; ++n) {
+        ma_uint32 si = n * 2;
+        float rawL = pOut[si], rawR = pOut[si + 1];
+
+        for (int v = 1; v < 12; ++v) {
+            float pan = (v % 2 == 0) ? 0.25f : 0.85f;
+            rawL += e->m_mixBuffers[v][si]     * (1.0f - pan);
+            rawR += e->m_mixBuffers[v][si + 1] * pan;
+        }
+
+        e->m_lpf1_L += filterLFO * (rawL - e->m_lpf1_L);
+        e->m_lpf2_L += filterLFO * (e->m_lpf1_L - e->m_lpf2_L);
+        e->m_lpf1_R += filterLFO * (rawR - e->m_lpf1_R);
+        e->m_lpf2_R += filterLFO * (e->m_lpf1_R - e->m_lpf2_R);
+        float dryL = e->m_lpf2_L;
+        float dryR = e->m_lpf2_R;
+
+        // Stereo delay reverb (L=2.0s, R=2.3s, cross-feed 15%)
+        int chorus = (int)(sinf((float)e->m_timeEngine * 0.4f) * 60.0f);
+        int rIdxL  = (e->m_delayWriteIdx - DELAY_L + DELAY_SIZE + chorus)  % DELAY_SIZE;
+        int rIdxR  = (e->m_delayWriteIdx - DELAY_R + DELAY_SIZE - chorus)  % DELAY_SIZE;
+
+        float wetL = e->m_delayBufL[rIdxL];
+        float wetR = e->m_delayBufR[rIdxR];
+        float cL   = wetL * 0.85f + wetR * 0.15f;
+        float cR   = wetR * 0.85f + wetL * 0.15f;
+
+        // ─────────────────────────────────────────────────────────────────
+        //  REVERB FEEDBACK: snížen z 0.88 → 0.82
+        //  Kratší dozvuk → přechod mezi akordy je slyšitelný (ne zamazaný)
+        //  Stále krásný a prostorový, jen se "vyčistí" rychleji
+        // ─────────────────────────────────────────────────────────────────
+        e->m_delayBufL[e->m_delayWriteIdx] = std::tanh(dryL + cL * 0.82f);
+        e->m_delayBufR[e->m_delayWriteIdx] = std::tanh(dryR + cR * 0.82f);
+
+        pOut[si]     = std::tanh(dryL * 0.60f + cL * 0.95f);
+        pOut[si + 1] = std::tanh(dryR * 0.60f + cR * 0.95f);
+
+        e->m_delayWriteIdx = (e->m_delayWriteIdx + 1) % DELAY_SIZE;
+    }
+}
+
+// =============================================================================
+//  UPDATE THEREMIN — chord timing a melodický hlas
+// =============================================================================
+void AudioEngine::updateTheremin(float, float, float, float, float, float)
 {
     if (!m_isInitialized) return;
 
     auto now = std::chrono::steady_clock::now();
-    float elapsedSeconds = std::chrono::duration<float>(now - m_lastChordTime).count();
 
-    // Akordy se střídají rychleji a plynuleji
-    if (elapsedSeconds > m_chordDuration) {
+    // ─────────────────────────────────────────────────────────────────────────
+    //  DÉLKA AKORDŮ: přerozdělena k rychlejšímu střídání
+    //
+    //  DŘÍVE: 25% quick(4–8s) / 40% medium(9–15s) / 35% long(16–24s)
+    //         → průměr ≈ 13s, PLUS hlasy nestihly přeladit (bug slew)
+    //
+    //  NYNÍ:  40% quick(3–7s) / 40% medium(7–13s) / 20% long(13–20s)
+    //         → průměr ≈ 9s, A hlasy se teď přeladí za 1–3s = slyšíš vše
+    // ─────────────────────────────────────────────────────────────────────────
+    float elapsed = std::chrono::duration<float>(now - m_lastChordTime).count();
+    if (elapsed >= m_chordDuration) {
         generateNextChord();
         m_lastChordTime = now;
-        
-        // Nový akord se vygeneruje každých 5 až 10 vteřin (nedovolí to ticho!)
-        m_chordDuration = 5.0f + static_cast<float>(rand() % 100) / 20.0f;
+
+        int roll = rand() % 100;
+        if      (roll < 40) m_chordDuration = 3.0f  + (rand() % 40) / 10.0f;  // 3–7s
+        else if (roll < 80) m_chordDuration = 7.0f  + (rand() % 60) / 10.0f;  // 7–13s
+        else                m_chordDuration = 13.0f + (rand() % 70) / 10.0f;  // 13–20s
+    }
+
+    // Melodický hlas: přeladí se každých 2–6 s uvnitř akordu
+    float mElapsed = std::chrono::duration<float>(now - m_lastMelodyTime).count();
+    if (mElapsed >= m_melodyDuration) {
+        m_lastMelodyTime = now;
+        m_melodyDuration = 2.0f + (rand() % 40) / 10.0f; // 2–6s
+
+        const int* s = CHORD_SHAPES[m_curShapeIdx];
+        int pool[] = {
+            m_curRoot + s[4],
+            m_curRoot + s[4] + 7,
+            m_curRoot + s[3] + 12,
+            m_curRoot + s[2] + 12,
+            m_curRoot + s[4] - 7,
+            m_curRoot + s[3] + 5,
+        };
+        m_targetFreqs[11] = midiToFreq((float)pool[rand() % 6]);
     }
 }
 
 // =============================================================================
-// ZVUKOVÝ ENGING A EFEKTY
+//  INIT
 // =============================================================================
-void AudioEngine::data_callback(ma_device* pDevice, void* pOutput, const void* /*pInput*/, ma_uint32 frameCount)
-{
-    AudioEngine* engine = (AudioEngine*)pDevice->pUserData;
-    double dt = (double)frameCount / 48000.0;
-    engine->m_timeEngine += dt;
-
-    for(int i = 0; i < NUM_VOICES; i++) {
-        // KOUZLO MIKROHARMONIÍ: Každý hlas cestuje do nové noty JINOU rychlostí!
-        // To způsobuje, že se akord během těch 5 vteřin přelévá jak živý organismus.
-        float glideSpeed = 0.002f + (i * 0.0005f); 
-        
-        engine->m_currentFreqs[i] += (engine->m_targetFreqs[i] - engine->m_currentFreqs[i]) * glideSpeed;
-        engine->m_currentVols[i]  += (engine->m_targetVols[i] - engine->m_currentVols[i]) * 0.02f;
-        
-        ma_waveform_set_frequency(&engine->m_voices[i], engine->m_currentFreqs[i]);
-        
-        // Pomalé LFO, aby zvuk dýchal a "pulzoval"
-        float lfo = 0.7f + 0.3f * sin(engine->m_timeEngine * (0.05 + i * 0.013));
-        ma_waveform_set_amplitude(&engine->m_voices[i], engine->m_currentVols[i] * lfo);
-    }
-
-    float* pOutF32 = (float*)pOutput;
-    ma_waveform_read_pcm_frames(&engine->m_voices[0], pOutF32, frameCount, NULL);
-    
-    for(int i = 1; i < NUM_VOICES; ++i) {
-        ma_waveform_read_pcm_frames(&engine->m_voices[i], engine->m_mixBuffers[i].data(), frameCount, NULL);
-    }
-
-    // Filtr je o něco otevřenější, aby vynikly harmonie středů
-    float filterLFO = 0.03f + 0.02f * sin(engine->m_timeEngine * 0.1f);
-
-    for (ma_uint32 i = 0; i < frameCount * 2; i += 2) { 
-        float rawSampleL = pOutF32[i]; 
-        float rawSampleR = pOutF32[i+1];
-        
-        for(int v = 1; v < NUM_VOICES; ++v) {
-            float panL = (v % 2 == 0) ? 0.2f : 1.0f;
-            float panR = (v % 2 == 0) ? 1.0f : 0.2f;
-            rawSampleL += engine->m_mixBuffers[v][i] * panL;
-            rawSampleR += engine->m_mixBuffers[v][i+1] * panR;
-        }
-
-        engine->m_lpf1_L += filterLFO * (rawSampleL - engine->m_lpf1_L);
-        engine->m_lpf2_L += filterLFO * (engine->m_lpf1_L - engine->m_lpf2_L);
-        engine->m_lpf1_R += filterLFO * (rawSampleR - engine->m_lpf1_R);
-        engine->m_lpf2_R += filterLFO * (engine->m_lpf1_R - engine->m_lpf2_R);
-
-        float dryL = engine->m_lpf2_L;
-        float dryR = engine->m_lpf2_R;
-        float wetL = engine->m_delayBufferL[engine->m_delayIndex];
-        float wetR = engine->m_delayBufferR[engine->m_delayIndex];
-
-        engine->m_delayBufferL[engine->m_delayIndex] = std::tanh(dryL + (wetL * 0.88f));
-        engine->m_delayBufferR[engine->m_delayIndex] = std::tanh(dryR + (wetR * 0.88f));
-
-        pOutF32[i]   = std::tanh((dryL * 0.6f) + (wetL * 1.0f));
-        pOutF32[i+1] = std::tanh((dryR * 0.6f) + (wetR * 1.0f));
-
-        engine->m_delayIndex = (engine->m_delayIndex + 1) % (48000 * 2);
-    }
-}
-
 bool AudioEngine::init()
 {
-    ma_device_config deviceConfig = ma_device_config_init(ma_device_type_playback);
-    deviceConfig.playback.format   = ma_format_f32;
-    deviceConfig.playback.channels = 2;
-    deviceConfig.sampleRate        = 48000;
-    deviceConfig.dataCallback      = data_callback;
-    deviceConfig.pUserData         = this;
+    ma_device_config cfg = ma_device_config_init(ma_device_type_playback);
+    cfg.playback.format   = ma_format_f32;
+    cfg.playback.channels = 2;
+    cfg.sampleRate        = 48000;
+    cfg.dataCallback      = data_callback;
+    cfg.pUserData         = this;
 
-    if (ma_device_init(NULL, &deviceConfig, &m_device) != MA_SUCCESS) {
+    if (ma_device_init(NULL, &cfg, &m_device) != MA_SUCCESS) {
+        std::cerr << "[AudioEngine] Nelze inicializovat audio.\n";
         return false;
     }
 
-    m_delayBufferL.resize(48000 * 2, 0.0f);
-    m_delayBufferR.resize(48000 * 2, 0.0f);
-
-    m_lastChordTime = std::chrono::steady_clock::now();
+    m_delayBufL.assign(DELAY_SIZE, 0.0f);
+    m_delayBufR.assign(DELAY_SIZE, 0.0f);
+    m_lastChordTime  = std::chrono::steady_clock::now();
+    m_lastMelodyTime = std::chrono::steady_clock::now();
     generateNextChord();
 
-    for(int i=0; i<NUM_VOICES; i++) {
+    for (int i = 0; i < 12; ++i) {
+        m_mixBuffers[i].resize(48000 * 2, 0.0f);
         m_currentFreqs[i] = m_targetFreqs[i];
-        m_currentVols[i]  = 0.0f; 
+        m_currentVols[i]  = 0.0f;
+
+        ma_waveform_type type = ma_waveform_type_sawtooth;
+        if (i <= 1) type = ma_waveform_type_triangle;
+        if (i >= 9) type = ma_waveform_type_sine;
+
+        ma_waveform_config wc = ma_waveform_config_init(
+            m_device.playback.format, m_device.playback.channels,
+            m_device.sampleRate, type, 0.0, m_targetFreqs[i]);
+        ma_waveform_init(&wc, &m_voices[i]);
     }
 
-    for(int i = 0; i < NUM_VOICES; ++i) {
-        m_mixBuffers[i].resize(48000 * 2, 0.0f);
-        
-        ma_waveform_type type = ma_waveform_type_sawtooth;
-        if (i == 0 || i == 1) type = ma_waveform_type_triangle;
-        
-        ma_waveform_config config = ma_waveform_config_init(
-            m_device.playback.format, m_device.playback.channels, m_device.sampleRate,
-            type, 0.0, m_targetFreqs[i]
-        );
-        ma_waveform_init(&config, &m_voices[i]);
-    }
+    m_chordDuration = 7.0f + (rand() % 60) / 10.0f; // první akord 7–13s
 
     ma_device_start(&m_device);
     m_isInitialized = true;
@@ -193,7 +271,5 @@ bool AudioEngine::init()
 
 AudioEngine::~AudioEngine()
 {
-    if (m_isInitialized) {
-        ma_device_uninit(&m_device);
-    }
+    if (m_isInitialized) ma_device_uninit(&m_device);
 }
