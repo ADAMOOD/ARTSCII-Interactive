@@ -105,166 +105,203 @@ FILE: C:\Users\Kijonka\cvpk\projekt\src\audio\AudioEngine.cpp
 ============================================================
 
 #include "audio/AudioEngine.h"
+#include <iostream>
 #include <algorithm>
 #include <cmath>
-#include <iostream>
+#include <random>
+
+// PĹ™evodnĂ­k z MIDI noty na Frekvenci (Herz)
+float AudioEngine::midiToFreq(float midiNote) {
+    return 440.0f * std::pow(2.0f, (midiNote - 69.0f) / 12.0f);
+}
 
 // =============================================================================
-//  LYDICKĂ STUPNICE  C1 â€“ F#4  (32 Hz â†’ 370 Hz)
-//  TĂłn se nynĂ­ vybĂ­rĂˇ podle VĂťĹ KY pohybu v obraze:
-//    kopĂˇnĂ­ nohama dole â†’ C1/C2 (hluboke tĂłny)
-//    pohyb rukou uprostĹ™ed â†’ C3/D3
-//    zvednutĂ© ruce nahoĹ™e â†’ E4/F#4 (vysokĂ© tĂłny)
+// GENERĂTOR AKORDĹ® A ÄŚASU (HudebnĂ­ mozek)
 // =============================================================================
-static const float LYDIAN_SCALE[] = {
-    32.70f, 36.71f, 41.20f, 46.25f, 49.00f, 55.00f, 61.74f,   // C1â€“B1
-    65.41f, 73.42f, 82.41f, 92.50f, 98.00f,110.00f,123.47f,   // C2â€“B2
-   130.81f,146.83f,164.81f,185.00f,196.00f,220.00f,246.94f,   // C3â€“B3
-   261.63f,293.66f,329.63f,369.99f,                            // C4â€“F#4
-};
-static const int SCALE_SIZE = 25;
-
-// =============================================================================
-//  12 HLASĹ®
-//  Shimmer SNĂŤĹ˝EN z 4.0Ă— na 2.0Ă— â†’ mĂ­sto pisklavĂ©ho aliasu teplĂˇ oktĂˇva.
-//  Beating 1.99 vs 2.01 vytvĂˇĹ™Ă­ jemnĂ˝ ~2Hz chvÄ›jivĂ˝ efekt (shoegaze shimmer).
-// =============================================================================
-static const float VOICE_RATIOS[12] = {
-    0.250f,   //  0: Sub Bass         (Triangle) â€” Ĺ™Ă­zen bottomMotion (nohy)
-    0.500f,   //  1: Bass             (Triangle) â€” Ĺ™Ă­zen bottomMotion
-    0.985f,   //  2: ZĂˇklad â€“         (Sawtooth) â€” Ĺ™Ă­zen midMotion (trup)
-    1.000f,   //  3: ZĂˇklad           (Sawtooth)
-    1.015f,   //  4: ZĂˇklad +         (Sawtooth)
-    1.493f,   //  5: Kvinta â€“         (Sawtooth)
-    1.510f,   //  6: Kvinta +         (Sawtooth)
-    1.875f,   //  7: Maj7             (Sawtooth)
-    2.000f,   //  8: OktĂˇva           (Sine)
-    2.250f,   //  9: NĂłna             (Sine)
-    1.990f,   // 10: Shimmer Low      (Sine) â€” Ĺ™Ă­zen topMotion (ruce nahoĹ™e)
-    2.010f,   // 11: Shimmer High     (Sine) â€” beating ~base*0.02 Hz
-};
-
-void AudioEngine::data_callback(ma_device* pDevice, void* pOutput, const void* /*pInput*/, ma_uint32 frameCount)
+void AudioEngine::generateNextChord()
 {
-    AudioEngine* engine = (AudioEngine*)pDevice->pUserData;
-    
-    // =======================================================
-    // RYCHLĂ‰ PĹELADÄšNĂŤ TĂ“NU (ZabijĂˇk statickĂ© vibrace)
-    // =======================================================
-    // TĂłn uĹľ neloudĂˇ. KdyĹľ se pohneĹˇ jinde, tĂłn okamĹľitÄ› a jasnÄ› pĹ™eskoÄŤĂ­!
-    engine->m_currentFreq += (engine->m_targetFreq - engine->m_currentFreq) * 0.15f; 
+    // ZĂˇkladnĂ­ noty, kterĂ© k sobÄ› pÄ›knÄ› ladĂ­ (D, E, F, G, A, C)
+    static int lastRoot = 38;
+    int rootNotes[] = { 38, 40, 41, 43, 45, 48 }; 
+    int root = rootNotes[rand() % 6];
 
-    // Filtr se hĂ˝be hladce
-    if (engine->m_targetCutoff > engine->m_currentCutoff) {
-        engine->m_currentCutoff += (engine->m_targetCutoff - engine->m_currentCutoff) * 0.05f; 
-    } else {
-        engine->m_currentCutoff += (engine->m_targetCutoff - engine->m_currentCutoff) * 0.0001f; 
+    // HUDENĂŤ KOUZLO: 40% Ĺˇance, Ĺľe bas zĹŻstane stejnĂ˝ a zmÄ›nĂ­ se jen vrchnĂ­ barva akordu!
+    // VytvĂˇĹ™Ă­ to nĂˇdhernĂ©, plynulĂ© "nebeskĂ©" pĹ™echody.
+    if ((rand() % 100) < 40) {
+        root = lastRoot;
     }
-    engine->m_currentWidth += (engine->m_targetWidth - engine->m_currentWidth) * 0.01f;
+    lastRoot = root;
 
-    // AsymetrickĂ© hlazenĂ­ zĂłnovĂ˝ch hlasitostĂ­
-    // RychlĂ˝ nĂˇraz kdyĹľ se pohneĹˇ, ale obrovskĂ˝, tĂˇhlĂ˝ ambientnĂ­ dozvuk (0.0005f), kdyĹľ ruku zastavĂ­Ĺˇ.
-    auto smoothVol = [](float& current, float target) {
-        if (target > current) current += (target - current) * 0.1f;  
-        else                  current += (target - current) * 0.0005f; 
+    // NĂˇdhernĂ©, melancholickĂ© a zasnÄ›nĂ© akordy (posuny vĹŻÄŤi koĹ™enovĂ© notÄ›)
+    std::vector<std::vector<int>> chordShapes = {
+        {0, 4, 7, 11, 14}, // Maj9 (KrĂˇsnĂ˝, snovĂ˝, optimistickĂ˝)
+        {0, 3, 7, 10, 14}, // Min9 (SmutnĂ˝, hlubokĂ˝)
+        {0, 5, 7, 10, 15}, // Min11 (FilmovĂ˝, tajemnĂ˝)
+        {0, 2, 7, 14, 19}, // Sus2/add9 (Velmi otevĹ™enĂ˝, levitujĂ­cĂ­)
+        {0, 5, 7, 14, 17}  // Sus4 (Sigur RĂłs klasika)
     };
-    smoothVol(engine->m_currentVolHigh, engine->m_targetVolHigh);
-    smoothVol(engine->m_currentVolMid,  engine->m_targetVolMid);
-    smoothVol(engine->m_currentVolLow,  engine->m_targetVolLow);
-
-    double dt = (double)frameCount / 48000.0;
-
-    // =======================================================
-    // PĹIĹAZENĂŤ ZĂ“N K NĂSTROJĹ®M
-    // =======================================================
-    for(int i = 0; i < 12; ++i) {
-        ma_waveform_set_frequency(&engine->m_voices[i], engine->m_currentFreq * VOICE_RATIOS[i]);
-        float lfo = 0.5f + 0.5f * sin(engine->m_timeEngine * (0.05 + i * 0.03));
-
-        if (i == 0 || i == 1) { 
-            // BASY hrajĂ­ JEN pokud se hĂ˝beĹˇ dole!
-            ma_waveform_set_amplitude(&engine->m_voices[i], engine->m_currentVolLow * 0.2f);
-        }
-        else if (i >= 8) { 
-            // ANDÄšLSKĂ‰ VĂťĹ KY hrajĂ­ JEN pokud mĂˇvĂˇĹˇ nad hlavou!
-            ma_waveform_set_amplitude(&engine->m_voices[i], engine->m_currentVolHigh * 0.05f);
-        } 
-        else { 
-            // STĹEDNĂŤ AKORD se mÄ›nĂ­ s pohybem tÄ›la
-            ma_waveform_set_amplitude(&engine->m_voices[i], engine->m_currentVolMid * VOICE_VOLUMES[i] * lfo);
-        }
-    }
-    engine->m_timeEngine += dt;
-
-    float* pOutF32 = (float*)pOutput;
     
-    ma_waveform_read_pcm_frames(&engine->m_voices[0], pOutF32, frameCount, NULL);
-    for(int i = 1; i < 12; ++i) {
-        ma_waveform_read_pcm_frames(&engine->m_voices[i], engine->m_mixBuffers[i].data(), frameCount, NULL);
+    auto shape = chordShapes[rand() % chordShapes.size()];
+
+    // ROZLOĹ˝ENĂŤ 12 HLASĹ® DO OBĹĂŤHO PROSTORU (Voicing)
+    // Basy
+    m_targetFreqs[0] = midiToFreq(root - 12);     
+    m_targetFreqs[1] = midiToFreq(root - 12) * 1.002f; 
+    
+    // TÄ›lo akordu (stĹ™edy)
+    m_targetFreqs[2] = midiToFreq(root);
+    m_targetFreqs[3] = midiToFreq(root) * 0.995f; 
+    m_targetFreqs[4] = midiToFreq(root + shape[1]);
+    m_targetFreqs[5] = midiToFreq(root + shape[2]);
+    m_targetFreqs[6] = midiToFreq(root + shape[2]) * 1.008f;
+    
+    // VĂ˝Ĺˇky a barva (Micro-harmonies)
+    m_targetFreqs[7] = midiToFreq(root + shape[3]); 
+    m_targetFreqs[8] = midiToFreq(root + shape[4]);
+    m_targetFreqs[9] = midiToFreq(root + shape[4]) * 0.990f;
+    
+    // AndÄ›lskĂ˝ prach ĂşplnÄ› nahoĹ™e (Shimmer)
+    m_targetFreqs[10] = midiToFreq(root + shape[1] + 12);
+    m_targetFreqs[11] = midiToFreq(root + shape[4] + 12);
+
+    // NĂˇhodnĂ©, ale silnÄ›jĹˇĂ­ hlasitosti, aĹĄ zvuk nevymĂ­rĂˇ
+    for(int i = 0; i < NUM_VOICES; i++) {
+        m_targetVols[i] = 0.08f + static_cast<float>(rand() % 100) / 1500.0f;
     }
-
-    float filterCutoff = 0.0005f + (engine->m_currentCutoff * 0.04f); 
-
-    for (ma_uint32 i = 0; i < frameCount * 2; i += 2) { 
-        float rawSampleL = pOutF32[i]; 
-        float rawSampleR = pOutF32[i+1];
-        
-        float ghostShimmerL = 0.0f;
-        float ghostShimmerR = 0.0f;
-
-        // Basy a stĹ™edy
-        for(int v = 1; v < 8; ++v) {
-            float panL = 1.0f, panR = 1.0f;
-            if (v % 2 == 0) { panR -= engine->m_currentWidth * 0.8f; } 
-            else            { panL -= engine->m_currentWidth * 0.8f; } 
-            rawSampleL += engine->m_mixBuffers[v][i] * panL;
-            rawSampleR += engine->m_mixBuffers[v][i+1] * panR;
-        }
-
-        // VĂ˝Ĺˇky vyÄŤlenÄ›nĂ© pro Ghost Reverb
-        for(int v = 8; v < 12; ++v) {
-            float panL = 1.0f, panR = 1.0f;
-            if (v % 2 == 0) { panR -= engine->m_currentWidth * 0.95f; }
-            else            { panL -= engine->m_currentWidth * 0.95f; }
-            ghostShimmerL += engine->m_mixBuffers[v][i] * panL;
-            ghostShimmerR += engine->m_mixBuffers[v][i+1] * panR;
-        }
-
-        engine->m_lpf1_L += filterCutoff * (rawSampleL - engine->m_lpf1_L);
-        engine->m_lpf2_L += filterCutoff * (engine->m_lpf1_L - engine->m_lpf2_L);
-        engine->m_lpf1_R += filterCutoff * (rawSampleR - engine->m_lpf1_R);
-        engine->m_lpf2_R += filterCutoff * (engine->m_lpf1_R - engine->m_lpf2_R);
-
-        float dryL = engine->m_lpf2_L;
-        float dryR = engine->m_lpf2_R;
-        float wetL = engine->m_delayBufferL[engine->m_delayIndex];
-        float wetR = engine->m_delayBufferR[engine->m_delayIndex];
-
-        engine->m_delayBufferL[engine->m_delayIndex] = std::tanh(dryL + ghostShimmerL + (wetL * 0.90f));
-        engine->m_delayBufferR[engine->m_delayIndex] = std::tanh(dryR + ghostShimmerR + (wetR * 0.90f));
-
-        pOutF32[i]   = std::tanh(dryL + wetL);
-        pOutF32[i+1] = std::tanh(dryR + wetR);
-
-        engine->m_delayIndex = (engine->m_delayIndex + 1) % (48000 * 2);
-    }
+    // Basy drĹľĂ­ stabilitu
+    m_targetVols[0] = 0.30f; 
+    m_targetVols[1] = 0.30f;
 }
 
 void AudioEngine::updateTheremin(float pitchRatio, float volHigh, float volMid, float volLow, float filterMotion, float stereoWidth)
 {
     if (!m_isInitialized) return;
 
-    int noteIndex = static_cast<int>(pitchRatio * (SCALE_SIZE - 1));
-    noteIndex = std::clamp(noteIndex, 0, SCALE_SIZE - 1); 
-    
-    m_targetFreq = AMBIENT_SCALE[noteIndex];
+    auto now = std::chrono::steady_clock::now();
+    float elapsedSeconds = std::chrono::duration<float>(now - m_lastChordTime).count();
 
-    m_targetVolHigh = volHigh;
-    m_targetVolMid  = volMid;
-    m_targetVolLow  = volLow;
+    // Akordy se stĹ™Ă­dajĂ­ rychleji a plynuleji
+    if (elapsedSeconds > m_chordDuration) {
+        generateNextChord();
+        m_lastChordTime = now;
+        
+        // NovĂ˝ akord se vygeneruje kaĹľdĂ˝ch 5 aĹľ 10 vteĹ™in (nedovolĂ­ to ticho!)
+        m_chordDuration = 5.0f + static_cast<float>(rand() % 100) / 20.0f;
+    }
+}
+
+// =============================================================================
+// ZVUKOVĂť ENGING A EFEKTY
+// =============================================================================
+void AudioEngine::data_callback(ma_device* pDevice, void* pOutput, const void* /*pInput*/, ma_uint32 frameCount)
+{
+    AudioEngine* engine = (AudioEngine*)pDevice->pUserData;
+    double dt = (double)frameCount / 48000.0;
+    engine->m_timeEngine += dt;
+
+    for(int i = 0; i < NUM_VOICES; i++) {
+        // KOUZLO MIKROHARMONIĂŤ: KaĹľdĂ˝ hlas cestuje do novĂ© noty JINOU rychlostĂ­!
+        // To zpĹŻsobuje, Ĺľe se akord bÄ›hem tÄ›ch 5 vteĹ™in pĹ™elĂ©vĂˇ jak ĹľivĂ˝ organismus.
+        float glideSpeed = 0.002f + (i * 0.0005f); 
+        
+        engine->m_currentFreqs[i] += (engine->m_targetFreqs[i] - engine->m_currentFreqs[i]) * glideSpeed;
+        engine->m_currentVols[i]  += (engine->m_targetVols[i] - engine->m_currentVols[i]) * 0.02f;
+        
+        ma_waveform_set_frequency(&engine->m_voices[i], engine->m_currentFreqs[i]);
+        
+        // PomalĂ© LFO, aby zvuk dĂ˝chal a "pulzoval"
+        float lfo = 0.7f + 0.3f * sin(engine->m_timeEngine * (0.05 + i * 0.013));
+        ma_waveform_set_amplitude(&engine->m_voices[i], engine->m_currentVols[i] * lfo);
+    }
+
+    float* pOutF32 = (float*)pOutput;
+    ma_waveform_read_pcm_frames(&engine->m_voices[0], pOutF32, frameCount, NULL);
     
-    m_targetCutoff = filterMotion; 
-    m_targetWidth  = stereoWidth; 
+    for(int i = 1; i < NUM_VOICES; ++i) {
+        ma_waveform_read_pcm_frames(&engine->m_voices[i], engine->m_mixBuffers[i].data(), frameCount, NULL);
+    }
+
+    // Filtr je o nÄ›co otevĹ™enÄ›jĹˇĂ­, aby vynikly harmonie stĹ™edĹŻ
+    float filterLFO = 0.03f + 0.02f * sin(engine->m_timeEngine * 0.1f);
+
+    for (ma_uint32 i = 0; i < frameCount * 2; i += 2) { 
+        float rawSampleL = pOutF32[i]; 
+        float rawSampleR = pOutF32[i+1];
+        
+        for(int v = 1; v < NUM_VOICES; ++v) {
+            float panL = (v % 2 == 0) ? 0.2f : 1.0f;
+            float panR = (v % 2 == 0) ? 1.0f : 0.2f;
+            rawSampleL += engine->m_mixBuffers[v][i] * panL;
+            rawSampleR += engine->m_mixBuffers[v][i+1] * panR;
+        }
+
+        engine->m_lpf1_L += filterLFO * (rawSampleL - engine->m_lpf1_L);
+        engine->m_lpf2_L += filterLFO * (engine->m_lpf1_L - engine->m_lpf2_L);
+        engine->m_lpf1_R += filterLFO * (rawSampleR - engine->m_lpf1_R);
+        engine->m_lpf2_R += filterLFO * (engine->m_lpf1_R - engine->m_lpf2_R);
+
+        float dryL = engine->m_lpf2_L;
+        float dryR = engine->m_lpf2_R;
+        float wetL = engine->m_delayBufferL[engine->m_delayIndex];
+        float wetR = engine->m_delayBufferR[engine->m_delayIndex];
+
+        engine->m_delayBufferL[engine->m_delayIndex] = std::tanh(dryL + (wetL * 0.88f));
+        engine->m_delayBufferR[engine->m_delayIndex] = std::tanh(dryR + (wetR * 0.88f));
+
+        pOutF32[i]   = std::tanh((dryL * 0.6f) + (wetL * 1.0f));
+        pOutF32[i+1] = std::tanh((dryR * 0.6f) + (wetR * 1.0f));
+
+        engine->m_delayIndex = (engine->m_delayIndex + 1) % (48000 * 2);
+    }
+}
+
+bool AudioEngine::init()
+{
+    ma_device_config deviceConfig = ma_device_config_init(ma_device_type_playback);
+    deviceConfig.playback.format   = ma_format_f32;
+    deviceConfig.playback.channels = 2;
+    deviceConfig.sampleRate        = 48000;
+    deviceConfig.dataCallback      = data_callback;
+    deviceConfig.pUserData         = this;
+
+    if (ma_device_init(NULL, &deviceConfig, &m_device) != MA_SUCCESS) {
+        return false;
+    }
+
+    m_delayBufferL.resize(48000 * 2, 0.0f);
+    m_delayBufferR.resize(48000 * 2, 0.0f);
+
+    m_lastChordTime = std::chrono::steady_clock::now();
+    generateNextChord();
+
+    for(int i=0; i<NUM_VOICES; i++) {
+        m_currentFreqs[i] = m_targetFreqs[i];
+        m_currentVols[i]  = 0.0f; 
+    }
+
+    for(int i = 0; i < NUM_VOICES; ++i) {
+        m_mixBuffers[i].resize(48000 * 2, 0.0f);
+        
+        ma_waveform_type type = ma_waveform_type_sawtooth;
+        if (i == 0 || i == 1) type = ma_waveform_type_triangle;
+        
+        ma_waveform_config config = ma_waveform_config_init(
+            m_device.playback.format, m_device.playback.channels, m_device.sampleRate,
+            type, 0.0, m_targetFreqs[i]
+        );
+        ma_waveform_init(&config, &m_voices[i]);
+    }
+
+    ma_device_start(&m_device);
+    m_isInitialized = true;
+    return true;
+}
+
+AudioEngine::~AudioEngine()
+{
+    if (m_isInitialized) {
+        ma_device_uninit(&m_device);
+    }
 }
 
 
@@ -2024,180 +2061,50 @@ FILE: C:\Users\Kijonka\cvpk\projekt\include\audio\AudioEngine.h
 #pragma once
 #include "audio/miniaudio.h"
 #include <vector>
-#include <cmath>
+#include <chrono>
 
-// =============================================================================
-//  COMB FILTER  â€“ zĂˇklad Freeverb-style reverbu
-//  ParalelnÄ› zapojenĂ© comb filtry dĂˇvajĂ­ hustotu a "tÄ›lnatost" dozvuku.
-//  L a R kanĂˇly majĂ­ zĂˇmÄ›rnÄ› rĹŻznĂ© dĂ©lky â†’ pĹ™irozenĂ˝ stereo spread.
-// =============================================================================
-struct CombFilter
-{
-    std::vector<float> bufL, bufR;
-    int   idxL     = 0,    idxR     = 0;
-    float dampL    = 0.0f, dampR    = 0.0f; // LPF stav ve zpÄ›tnĂ© vazbÄ›
-    float feedback = 0.84f;  // ovladatelnĂ© zvenku (shimmer mÄ›nĂ­ dĂ©lku dozvuku)
-    float damp     = 0.20f;  // HF tlumenĂ­: analogovĂ© teplo, ne digitĂˇlnĂ­ ping
-
-    void init(int sizeL, int sizeR)
-    {
-        bufL.assign(sizeL, 0.0f);
-        bufR.assign(sizeR, 0.0f);
-    }
-
-    float processL(float in)
-    {
-        float out      = bufL[idxL];
-        float filtered = out * (1.0f - damp) + dampL * damp;
-        dampL          = filtered;
-        bufL[idxL]     = in + filtered * feedback;
-        idxL           = (idxL + 1 >= static_cast<int>(bufL.size())) ? 0 : idxL + 1;
-        return out;
-    }
-
-    float processR(float in)
-    {
-        float out      = bufR[idxR];
-        float filtered = out * (1.0f - damp) + dampR * damp;
-        dampR          = filtered;
-        bufR[idxR]     = in + filtered * feedback;
-        idxR           = (idxR + 1 >= static_cast<int>(bufR.size())) ? 0 : idxR + 1;
-        return out;
-    }
-};
-
-// =============================================================================
-//  ALL-PASS FILTER  â€“ difĂşznĂ­ vrstva Freeverb-style reverbu
-//  RozmazĂˇvĂˇ hrany dozvuku, vĂ˝sledek znĂ­ jako skuteÄŤnĂ˝ prostor.
-// =============================================================================
-struct AllpassFilter
-{
-    std::vector<float> bufL, bufR;
-    int   idxL     = 0,    idxR     = 0;
-    float feedback = 0.5f;
-
-    void init(int sizeL, int sizeR)
-    {
-        bufL.assign(sizeL, 0.0f);
-        bufR.assign(sizeR, 0.0f);
-    }
-
-    float processL(float in)
-    {
-        float bufOut = bufL[idxL];
-        float out    = -in + bufOut;
-        bufL[idxL]   = in + bufOut * feedback;
-        idxL         = (idxL + 1 >= static_cast<int>(bufL.size())) ? 0 : idxL + 1;
-        return out;
-    }
-
-    float processR(float in)
-    {
-        float bufOut = bufR[idxR];
-        float out    = -in + bufOut;
-        bufR[idxR]   = in + bufOut * feedback;
-        idxR         = (idxR + 1 >= static_cast<int>(bufR.size())) ? 0 : idxR + 1;
-        return out;
-    }
-};
-
-// =============================================================================
-//  AUDIO ENGINE
-// =============================================================================
-/**
- * @class AudioEngine
- * @brief Real-time 12-hlasovĂ˝ ambientnĂ­ syntezĂˇtor pro ASCII art instalaci.
- *
- * @details
- * Generuje "Wall of Sound" inspirovanĂ˝ Sigur RĂłs / Slowdive:
- *  - Triangle vlny pro sub-bass a bass (teplo)
- *  - Sawtooth vlny pro stĹ™ednĂ­ harmonie (filtrovanĂ© na hedvĂˇbnĂ© smyÄŤce)
- *  - Sine vlny pro shimmer (oktĂˇvy a nĂłny)
- *
- * SignĂˇlovĂ˝ Ĺ™etÄ›zec (per-sample):
- *   mix 12 hlasĹŻ â†’ tanh soft-clip â†’ 2-pole Moog LPF â†’ Freeverb reverb â†’ M/S stereo
- *
- * VĹˇechny parametry majĂ­ slew limitery â†’ ĹľĂˇdnĂ© skoky, vĹˇe "pluje".
- * Pohyb (motionRatio) otevĂ­rĂˇ LPF filtr, roztaĹľenĂ© ruce (stereoWidth)
- * otvĂ­rajĂ­ stereo pole a prodluĹľujĂ­ reverb.
- * TichĂˇ scĂ©na = tichĂ˝ drone, nikdy absolutnĂ­ ticho.
- */
 class AudioEngine
 {
 private:
     ma_device m_device;
-
+    
     static const int NUM_VOICES = 12;
-    ma_waveform        m_voices[NUM_VOICES];
+    ma_waveform m_voices[NUM_VOICES];
     std::vector<float> m_mixBuffers[NUM_VOICES];
-    bool               m_isInitialized = false;
 
-    float m_targetVolHigh = 0.0f, m_currentVolHigh = 0.0f;
-    float m_targetVolMid  = 0.0f, m_currentVolMid  = 0.0f;
-    float m_targetVolLow  = 0.0f, m_currentVolLow  = 0.0f;
-    // --- CĂ­lovĂ© hodnoty (zapisuje hlavnĂ­ vlĂˇkno) ---
-    float m_targetFreq    = 130.81f;
-    float m_targetVolume  = 0.0f;
-    float m_targetShimmer = 0.0f;
-    float m_targetDistort = 0.0f;
-    float m_targetCutoff  = 0.0f;
-    float m_targetWidth   = 0.0f;
+    bool m_isInitialized = false;
 
-    // --- AktuĂˇlnĂ­ hodnoty (slew-limited, pouze v audio callbacku) ---
-    float m_currentFreq    = 130.81f;
-    float m_currentVolume  = 0.0f;
-    float m_currentShimmer = 0.0f;
-    float m_currentDistort = 0.0f;
-    float m_currentCutoff  = 0.0f;
-    float m_currentWidth   = 0.0f;
+    // GenerativnĂ­ hodiny a plynulĂ© klouzĂˇnĂ­ tĂłnĹŻ
+    std::chrono::steady_clock::time_point m_lastChordTime;
+    float m_chordDuration = 0.0f;
+    float m_targetFreqs[NUM_VOICES];
+    float m_currentFreqs[NUM_VOICES];
+    float m_targetVols[NUM_VOICES];
+    float m_currentVols[NUM_VOICES];
 
     double m_timeEngine = 0.0;
 
-    // --- 2-pole Moog-style low-pass filter ---
+    // ExtrĂ©mnĂ­ "podvodnĂ­" Low-Pass Filtr
     float m_lpf1_L = 0.0f, m_lpf2_L = 0.0f;
     float m_lpf1_R = 0.0f, m_lpf2_R = 0.0f;
 
-    // --- Freeverb-style stereo reverb (4 comb + 2 allpass) ---
-    CombFilter    m_comb[4];
-    AllpassFilter m_ap[2];
+    // PamÄ›ĹĄ pro 2 sekundy dlouhĂ˝ KatedrĂˇlnĂ­ Reverb / Tape Delay
+    std::vector<float> m_delayBufferL;
+    std::vector<float> m_delayBufferR;
+    int m_delayIndex = 0;
 
-    static void data_callback(ma_device* pDevice, void* pOutput,
-                               const void* pInput, ma_uint32 frameCount);
+    static void data_callback(ma_device* pDevice, void* pOutput, const void* pInput, ma_uint32 frameCount);
 
-    /**
-     * @brief tanh soft-clip waveshaper pro analogovĂ© zkreslenĂ­.
-     * @param x    VstupnĂ­ vzorek.
-     * @param drive Intenzita 0â€“1 (basy se "lepĂ­", high-end zmizĂ­).
-     * @return     ZkreslenĂ˝ vzorek normalizovanĂ˝ na Â±1.
-     */
-    static float softClip(float x, float drive)
-    {
-        return tanhf(x * (1.0f + drive * 5.0f)) / (1.0f + drive * 0.5f);
-    }
+    // InternĂ­ generĂˇtor akordĹŻ
+    void generateNextChord();
+    float midiToFreq(float midiNote);
 
 public:
-    AudioEngine()  = default;
+    AudioEngine() = default;
     ~AudioEngine();
 
-    /**
-     * @brief Inicializuje audio zaĹ™Ă­zenĂ­, hlasy a reverb buffery.
-     * @return true pĹ™i ĂşspÄ›chu.
-     */
     bool init();
-
-    /**
-     * @brief PĹ™edĂˇ vĂ˝sledky vizuĂˇlnĂ­ analĂ˝zy ASCII bufferu do syntezĂˇtoru.
-     *
-     * @param pitchRatio    0â€“1  NejvyĹˇĹˇĂ­ bod v obraze â†’ index v LydickĂ© stupnici.
-     * @param melodyVolume  0â€“1  PodĂ­l edge znakĹŻ  â†’ hlasitost harmonickĂ© vrstvy.
-     * @param shimmerVolume 0â€“1  RozpaĹľenĂ­ + filler znaky â†’ dĂ©lka a vĂ˝Ĺˇka reverbu.
-     * @param distortVolume 0â€“1  PodĂ­l hmotnĂ˝ch znakĹŻ (@,#) â†’ bas + zkreslenĂ­.
-     * @param motionRatio   0â€“1  PodĂ­l zmÄ›nÄ›nĂ˝ch pixelĹŻ â†’ otevĹ™enĂ­ LPF filtru.
-     * @param stereoWidth   0â€“1  FyzickĂ© rozpaĹľenĂ­ rukou â†’ ĹˇĂ­Ĺ™e stereo pole.
-     */
-    void updateTheremin(float pitchRatio, float melodyVolume, float shimmerVolume,
-                        float distortVolume, float motionRatio, float stereoWidth);
-
+    // Signatura zĹŻstĂˇvĂˇ stejnĂˇ, aby si AsciiEngine nestÄ›Ĺľoval, ale parametry uĹľ zvuk neĹ™Ă­dĂ­!
     void updateTheremin(float pitchRatio, float volHigh, float volMid, float volLow, float filterMotion, float stereoWidth);
 };
 
@@ -99349,7 +99256,7 @@ FILE: C:\Users\Kijonka\cvpk\projekt\settings.conf
 use_webcam=true
 video_path=C:\Users\Kijonka\cvpk\projekt\VideoAssets\Matrix.mp4
 target_fps=30
-render_strategy=Edge Detection (Sobel)
+render_strategy=Edge/Grayscale (Comic)
 fill_char= 
 camera_index=0
 
