@@ -142,28 +142,28 @@ void AsciiEngine::updateTerminalSize()
     int termH = w.ws_row - 1;
 #endif
 
-    int newWidth  = termW;
+    int newWidth = termW;
     int newHeight = static_cast<int>((newWidth / m_aspectRatio) * 0.5);
 
-    if (newHeight > termH) {
+    if (newHeight > termH)
+    {
         newHeight = termH;
-        newWidth  = static_cast<int>((newHeight / 0.5) * m_aspectRatio);
+        newWidth = static_cast<int>((newHeight / 0.5) * m_aspectRatio);
     }
 
     // Ulož šířku terminálu a vypočítej sidebar
     m_terminalWidth = termW;
-    int newSidebar  = std::max(0, termW - newWidth - 1); // -1 pro separator
+    int newSidebar = std::max(0, termW - newWidth - 1); // -1 pro separator
 
     if (newWidth != m_width || newHeight != m_height || newSidebar != m_sidebarW)
     {
-        m_width    = newWidth;
-        m_height   = newHeight;
+        m_width = newWidth;
+        m_height = newHeight;
         m_sidebarW = newSidebar;
         m_frameBuffer.assign(m_width * m_height, {' ', {0, 0, 0}, {0, 0, 0}});
         std::cout << "\x1b[2J" << std::flush;
     }
 }
-
 
 void AsciiEngine::frameProducerTask()
 {
@@ -217,13 +217,14 @@ void AsciiEngine::play()
             checkUserInput();
             continue;
         }
-// --- 1. ZÍSKÁNÍ DAT Z KYTARY ---
+        // --- 1. ZÍSKÁNÍ DAT Z KYTARY ---
         float gLevel = m_guitarInput.getLevel();
-        float gPeak  = m_guitarInput.getPeak();
+        float gPeak = m_guitarInput.getPeak();
 
-        float fxThreshold = 1.0f; 
-        if (m_currentStrategy) {
-            fxThreshold = m_currentStrategy->getProperty("Guitar FX Threshold"); 
+        float fxThreshold = 1.0f;
+        if (m_currentStrategy)
+        {
+            fxThreshold = m_currentStrategy->getProperty("Guitar FX Threshold");
         }
 
         // --- 2. RAW FOLLOWER (Kopíruje fyzickou strunu 1:1) ---
@@ -232,24 +233,27 @@ void AsciiEngine::play()
 
         static float s_fxIntensity = 0.0f;
         static float s_peakIntensity = 0.0f;
-        
+
         // Změkčíme to jen malinko (0.7f), ať obraz nekmitá v rámci jedné setiny vteřiny
-        s_fxIntensity += (rawOverdrive - s_fxIntensity) * 0.7f; 
+        s_fxIntensity += (rawOverdrive - s_fxIntensity) * 0.7f;
         s_peakIntensity += (rawPeak - s_peakIntensity) * 0.7f;
 
         // Pokud je overdrive pod prahem, TVRDÝ RESET (žádné doznívání)
-        if (rawOverdrive < 0.01f) s_fxIntensity = 0.0f;
+        if (rawOverdrive < 0.01f)
+            s_fxIntensity = 0.0f;
 
         // --- 3. OPEN CV ZEMĚTŘESENÍ (Tvrdý glitch) ---
-        if (s_fxIntensity > 0.01f) {
+        if (s_fxIntensity > 0.01f)
+        {
             int shakeAmt = static_cast<int>(s_fxIntensity * 60.0f);
-            if (shakeAmt > 0) {
+            if (shakeAmt > 0)
+            {
                 // Vráceno k surovému chaosu (žádné sínusoidy)
                 int offsetX = (rand() % (shakeAmt * 2 + 1)) - shakeAmt;
                 int offsetY = (rand() % (shakeAmt * 2 + 1)) - shakeAmt;
-                
-                cv::Mat translationMatrix = (cv::Mat_<double>(2,3) << 1, 0, offsetX, 0, 1, offsetY);
-                cv::warpAffine(frame, frame, translationMatrix, frame.size(), cv::INTER_LINEAR, cv::BORDER_CONSTANT, cv::Scalar(0,0,0));
+
+                cv::Mat translationMatrix = (cv::Mat_<double>(2, 3) << 1, 0, offsetX, 0, 1, offsetY);
+                cv::warpAffine(frame, frame, translationMatrix, frame.size(), cv::INTER_LINEAR, cv::BORDER_CONSTANT, cv::Scalar(0, 0, 0));
             }
         }
 
@@ -438,96 +442,179 @@ void AsciiEngine::processFrameToBuffer(const cv::Mat &frame)
 
 std::vector<std::string> AsciiEngine::buildOscilloscope() const
 {
-    // Výsledek: m_height řetězců, každý délky m_sidebarW.
-    std::vector<std::string> rows(m_height, std::string(m_sidebarW, ' '));
+    std::vector<std::string> lines(m_height, "");
+    if (m_sidebarW <= 3 || m_height < 3)
+        return std::vector<std::string>(m_height, std::string(m_sidebarW, ' '));
 
-    if (m_sidebarW < 3 || m_height < 3) return rows;
-
-    const int waveW  = m_sidebarW - 1; // -1 pro separační čáru vlevo
+    int panelW = m_sidebarW - 2;
     const int center = m_height / 2;
 
     // ── 1. Načti vzorky z GuitarInput ──────────────────────────────────
-    std::vector<float> samples(waveW, 0.0f);
-    m_guitarInput.getSamples(samples.data(), waveW);
+    std::vector<float> samples(panelW, 0.0f);
+    m_guitarInput.getSamples(samples.data(), panelW);
 
     // ── 2. Auto-Gain Control ────────────────────────────────────────────
-    // Najdi max amplitudu v tomto framu a normalizuj na ~85% výšky.
-    // Díky tomu reaguje i na velmi tiché signály — čím tiší, tím víc zesílí.
-    // Limit 8× zabraňuje šílenému zesílení čistého ticha (jen šum).
     float maxAmp = 0.001f;
-    for (float s : samples) maxAmp = std::max(maxAmp, std::abs(s));
+    for (float s : samples)
+        maxAmp = std::max(maxAmp, std::abs(s));
     const float gain = std::min(8.0f, 0.85f / maxAmp);
 
     // ── 3. Vypočítej Y pozici vlnové funkce pro každý sloupec ──────────
-    std::vector<int> waveY(waveW);
-    for (int x = 0; x < waveW; ++x) {
+    std::vector<int> waveY(panelW);
+    for (int x = 0; x < panelW; ++x)
+    {
         float amp = std::clamp(samples[x] * gain, -1.0f, 1.0f);
-        // center=top half, -1=top, +1=bottom (terminálová Y osa je invertovaná)
         waveY[x] = center - static_cast<int>(amp * (center - 1));
         waveY[x] = std::clamp(waveY[x], 0, m_height - 1);
     }
 
-    // ── 4. Nakresli separator a střední čáru ───────────────────────────
+
+
+    static float scrollOffset = 0.0f;
+    scrollOffset += 0.15f;
+
+    // Barvy propustné pro červené brýle
+    std::vector<std::string> passColors = {
+        "\x1b[38;2;255;50;150m",  // Růžová
+        "\x1b[38;2;255;255;50m",  // Žlutá
+        "\x1b[38;2;255;100;255m", // Magenta
+        "\x1b[38;2;255;255;255m"  // Bílá
+    };
+
+    // Barvy blokované (zčernají)
+    std::vector<std::string> blockColors = {
+        "\x1b[38;2;0;255;150m", // Zelenomodrá
+        "\x1b[38;2;0;200;255m", // Světle modrá
+        "\x1b[38;2;0;255;0m"    // Čistá zelená
+    };
+
+    // Zde jsem nechal bílou, aby tvůj osciloskop nezmizel přes brýle
+    // Pokud ho chceš mít "stealth" a aby s brýlemi zmizel, změň na čistě zelenou!
+    std::string OSC_COLOR = "\x1b[38;2;255;255;255m";
+    std::string RESET_COLOR = "\x1b[0m";
+
+    // ── 5. Vykreslovací smyčka ──────────────────────────────────────────
     for (int y = 0; y < m_height; ++y)
-        rows[y][0] = '|';                        // vertikální separator
+    {
+        std::string lineOutput = RESET_COLOR + "| "; // Dělící čára
 
-    for (int x = 0; x < waveW; ++x)
-        rows[center][x + 1] = '-';               // střední (nulová) čára
+        int virtualY = y + static_cast<int>(scrollOffset);
+        std::string currentLineText = "";
+        int startX = -1;
 
-    // ── 5. Nakresli vlnovou formu (filled bar od středu k amplitudě) ───
-    //
-    //  Pro každý sloupec x vyplníme znaky od center do waveY[x].
-    //  Různé znaky pro různé vzdálenosti od středu → vizuální gradient:
-    //
-    //    '.' – blízko středu (malá amplituda)
-    //    ':' – střední vzdálenost
-    //    '|' – větší vzdálenost
-    //    '#' – vrchol vlny (nejvzdálenější od středu)
-    //
-    for (int x = 0; x < waveW; ++x) {
-        int lo       = std::min(center, waveY[x]);
-        int hi       = std::max(center, waveY[x]);
-        int barRange = hi - lo; // celková výška baru (0 = ticho)
+        if (virtualY % 4 == 0)
+        {
+            int lineIndex = (virtualY / 4) % bookLines.size();
+            currentLineText = bookLines[lineIndex];
 
-        for (int y = lo; y <= hi; ++y) {
-            int dist = std::abs(y - center); // vzdálenost od středu
-            char c;
-            if (y == waveY[x]) {
-                c = '#';                     // vrchol vlny
-            } else if (barRange > 0) {
-                float ratio = (float)dist / barRange;
-                if (ratio < 0.3f)      c = '.';
-                else if (ratio < 0.6f) c = ':';
-                else                   c = '|';
-            } else {
-                c = '.';
+            int maxPos = panelW - currentLineText.length();
+            if (maxPos > 0)
+            {
+                startX = (lineIndex * 37) % maxPos;
             }
-            rows[y][x + 1] = c;
+            else
+            {
+                startX = 0;
+            }
         }
+
+        for (int x = 0; x < panelW; ++x)
+        {
+            // --- A) JE TADY TVŮJ LIVE OSCILOSKOP NEBO JEHO AURA? ---
+            bool isOscilloscope = false;
+            bool isHaloSpace = false; // Nová proměnná pro mezeru kolem vlny
+
+            int lo = std::min(center, waveY[x]);
+            int hi = std::max(center, waveY[x]);
+            int barRange = hi - lo;
+
+            // Zkontrolujeme o 1 pixel širší zónu nahoře i dole (lo - 1 až hi + 1)
+            if (y >= lo - 1 && y <= hi + 1)
+            {
+
+                // Pokud jsme přesně na okraji (nad nebo pod vlnou), je to prázdný Space
+                if (y == lo - 1 || y == hi + 1)
+                {
+                    isHaloSpace = true;
+                    lineOutput += " "; // Vložíme čistou mezeru
+                }
+                // Jinak jsme přímo uvnitř vlny
+                else
+                {
+                    isOscilloscope = true;
+                    int dist = std::abs(y - center);
+                    char c = '.';
+
+                    if (y == waveY[x])
+                    {
+                        c = '#';
+                    }
+                    else if (barRange > 0)
+                    {
+                        float ratio = (float)dist / barRange;
+                        if (ratio < 0.3f)
+                            c = '.';
+                        else if (ratio < 0.6f)
+                            c = ':';
+                        else
+                            c = '|';
+                    }
+
+                    if (barRange == 0 && y == center)
+                    {
+                        c = '-';
+                    }
+
+                    lineOutput += OSC_COLOR + c;
+                }
+            }
+
+            // --- B) JINAK KRESLÍME KAMUFLÁŽ A TEXTY ---
+            // (Vykreslí se jen tam, kde není vlna ani její ochranná mezera)
+            if (!isOscilloscope && !isHaloSpace)
+            {
+                if (startX != -1 && x >= startX && x < startX + (int)currentLineText.length() && currentLineText[x - startX] != ' ')
+                {
+                    lineOutput += passColors[rand() % passColors.size()];
+                    lineOutput += currentLineText[x - startX];
+                }
+                else
+                {
+                    char randomNoiseChar = 'A' + (rand() % 26);
+
+                    if (rand() % 100 < 15)
+                    {
+                        lineOutput += passColors[rand() % passColors.size()];
+                    }
+                    else
+                    {
+                        lineOutput += blockColors[rand() % blockColors.size()];
+                    }
+
+                    lineOutput += randomNoiseChar;
+                }
+            }
+        }
+
+        lineOutput += RESET_COLOR;
+        lines[y] = lineOutput;
     }
 
-    // ── 6. Obarvi celý panel na zeleno (ANSI) ──────────────────────────
-    // Přidáme zelený ANSI kód na začátek a reset na konec každého řádku.
-    // '\x1b[32m' = zelená, '\x1b[0m' = reset.
-    for (int y = 0; y < m_height; ++y) {
-        rows[y] = "\x1b[32m" + rows[y] + "\x1b[0m";
-    }
-
-    return rows;
+    return lines;
 }
-
 
 void AsciiEngine::renderBuffer()
 {
     bool useColor = m_currentStrategy->getProperty("Use Color") > 0.5f;
-    bool use8Bit  = m_currentStrategy->getProperty("8-bit Colors") > 0.5f;
-    int  tolerance = static_cast<int>(m_currentStrategy->getProperty("Color Tolerance"));
+    bool use8Bit = m_currentStrategy->getProperty("8-bit Colors") > 0.5f;
+    int tolerance = static_cast<int>(m_currentStrategy->getProperty("Color Tolerance"));
 
     // ── Oscilloscope sidebar ─────────────────────────────────────────────
     // Postavíme ho PŘED hlavní smyčkou (jednou na frame).
     // buildOscilloscope() trvá < 1 ms, výkon neovlivní.
     std::vector<std::string> sidebar;
-    if (m_sidebarW > 3) {
+    if (m_sidebarW > 3)
+    {
         sidebar = buildOscilloscope();
     }
 
@@ -535,8 +622,8 @@ void AsciiEngine::renderBuffer()
     std::string frameOutput;
     frameOutput.reserve((m_width + m_sidebarW + 20) * m_height * 5);
 
-    cv::Vec3b lastColor      = cv::Vec3b(255, 255, 255);
-    uchar     last8BitIndex  = 255;
+    cv::Vec3b lastColor = cv::Vec3b(255, 255, 255);
+    uchar last8BitIndex = 255;
 
     for (int y = 0; y < m_height; ++y)
     {
@@ -544,15 +631,21 @@ void AsciiEngine::renderBuffer()
         {
             ImageUtils::Pixel p = m_frameBuffer[y * m_width + x];
 
-            if (useColor) {
-                if (use8Bit) {
+            if (useColor)
+            {
+                if (use8Bit)
+                {
                     uchar cur8 = ImageUtils::get8BitAnsiIndex(p.fgColor);
-                    if (cur8 != last8BitIndex) {
+                    if (cur8 != last8BitIndex)
+                    {
                         frameOutput += ImageUtils::get8BitAnsiCode(cur8);
                         last8BitIndex = cur8;
                     }
-                } else {
-                    if (ImageUtils::isColorDifferent(lastColor, p.fgColor, tolerance)) {
+                }
+                else
+                {
+                    if (ImageUtils::isColorDifferent(lastColor, p.fgColor, tolerance))
+                    {
                         frameOutput += ImageUtils::getAnsiFgColor(p.fgColor);
                         lastColor = p.fgColor;
                     }
@@ -564,16 +657,20 @@ void AsciiEngine::renderBuffer()
         // ── Připoj oscilloscope řádek ────────────────────────────────────
         // sidebar[y] obsahuje '\x1b[32m' na začátku a '\x1b[0m' na konci,
         // takže se automaticky resetuje barva po každém řádku oscilloscope.
-        if (!sidebar.empty() && y < static_cast<int>(sidebar.size())) {
+        if (!sidebar.empty() && y < static_cast<int>(sidebar.size()))
+        {
             frameOutput += sidebar[y];
             // Po \x1b[0m z oscilloscope musíme obnovit video barvu:
-            if (useColor) lastColor = cv::Vec3b(255, 255, 255); // vynutí re-emit
+            if (useColor)
+                lastColor = cv::Vec3b(255, 255, 255); // vynutí re-emit
         }
 
-        if (y < m_height - 1) frameOutput += "\n";
+        if (y < m_height - 1)
+            frameOutput += "\n";
     }
 
-    if (useColor) frameOutput += "\x1b[0m";
+    if (useColor)
+        frameOutput += "\x1b[0m";
     frameOutput += "\n";
     std::cout << "\x1b[H" << frameOutput << std::flush;
 }
@@ -585,10 +682,12 @@ void AsciiEngine::syncFramerate()
 }
 void AsciiEngine::applyGuitarFX(float fxIntensity, float peakIntensity)
 {
-    if (fxIntensity < 0.01f && peakIntensity < 0.01f) return; 
+    if (fxIntensity < 0.01f && peakIntensity < 0.01f)
+        return;
 
     bool useColor = false;
-    if (m_currentStrategy) {
+    if (m_currentStrategy)
+    {
         useColor = m_currentStrategy->getProperty("Use Color") > 0.5f;
     }
 
@@ -599,14 +698,18 @@ void AsciiEngine::applyGuitarFX(float fxIntensity, float peakIntensity)
     for (int y = 0; y < m_height; ++y)
     {
         // 1. DIGITAL BLOCK TEARING (Místo vlnění se trhají celé bloky znaků)
-        if (currentGlitchBlockSize <= 0) {
+        if (currentGlitchBlockSize <= 0)
+        {
             // Šance na vznik nového utrženého bloku
-            if ((rand() % 100) < (fxIntensity * 80.0f)) {
+            if ((rand() % 100) < (fxIntensity * 80.0f))
+            {
                 // Tloušťka bloku, který ustřelí do strany (1 až 6 řádků)
-                currentGlitchBlockSize = rand() % 6 + 1; 
+                currentGlitchBlockSize = rand() % 6 + 1;
                 // Vzdálenost ustřelení (velmi chaotické)
                 currentGlitchOffset = (rand() % static_cast<int>(fxIntensity * 80.0f + 2)) - static_cast<int>(fxIntensity * 40.0f + 1);
-            } else {
+            }
+            else
+            {
                 currentGlitchBlockSize = 1; // Další řádek bude normální
                 currentGlitchOffset = 0;
             }
@@ -616,13 +719,16 @@ void AsciiEngine::applyGuitarFX(float fxIntensity, float peakIntensity)
         int rowShift = currentGlitchOffset;
 
         // Fyzický posun znaků
-        if (rowShift != 0) {
+        if (rowShift != 0)
+        {
             std::vector<ImageUtils::Pixel> tempRow(m_width);
-            for (int x = 0; x < m_width; ++x) {
+            for (int x = 0; x < m_width; ++x)
+            {
                 int sourceX = std::clamp(x + rowShift, 0, m_width - 1);
                 tempRow[x] = m_frameBuffer[y * m_width + sourceX];
             }
-            for (int x = 0; x < m_width; ++x) {
+            for (int x = 0; x < m_width; ++x)
+            {
                 m_frameBuffer[y * m_width + x] = tempRow[x];
             }
         }
@@ -630,17 +736,20 @@ void AsciiEngine::applyGuitarFX(float fxIntensity, float peakIntensity)
         // 2. COLOR MOSH A HARD NOISE
         for (int x = 0; x < m_width; ++x)
         {
-            ImageUtils::Pixel& p = m_frameBuffer[y * m_width + x];
+            ImageUtils::Pixel &p = m_frameBuffer[y * m_width + x];
 
-            if (useColor && fxIntensity > 0.05f) {
+            if (useColor && fxIntensity > 0.05f)
+            {
                 // Přepálení na toxické barvy - zasahuje častěji konkrétní kanály (vypadá to víc jako broken codec)
-                if ((rand() % 100) < (fxIntensity * 30.0f)) { 
+                if ((rand() % 100) < (fxIntensity * 30.0f))
+                {
                     p.fgColor[1] = 255 - p.fgColor[1]; // Exploze zelené a purpurové
-                } 
+                }
             }
 
             // Ostrý rozpad - přidán symbol '█' (plný blok) pro drastičtější glitch
-            if ((peakIntensity > 0.1f || fxIntensity > 0.3f) && (rand() % 100) < ((peakIntensity + fxIntensity) * 40.0f)) {
+            if ((peakIntensity > 0.1f || fxIntensity > 0.3f) && (rand() % 100) < ((peakIntensity + fxIntensity) * 40.0f))
+            {
                 const char noiseChars[] = {'#', '@', '█', 'X', '?', '/', '\\', '*'};
                 p.symbol = noiseChars[rand() % 8];
             }
