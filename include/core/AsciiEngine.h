@@ -7,6 +7,7 @@
 #include <condition_variable>
 #include <atomic>
 #include <memory>
+#include <deque>
 
 #include <opencv2/opencv.hpp>
 #include "strategies/IRenderStrategy.h"
@@ -78,9 +79,15 @@ private:
     float m_motionZones[3] = {0.0f, 0.0f, 0.0f}; // [0]=dole [1]=střed [2]=nahoře
     float m_motionPitchTarget = 0.3f;            // posledni znama vyska pohybu
 
-
     GuitarInput m_guitarInput;
     void applyGuitarFX(float fxIntensity, float peakIntensity);
+
+    int m_terminalWidth = 0; ///< Skutečná šířka terminálu (před aspect ratio clipem).
+    int m_sidebarW = 0;      ///< Šířka oscilloscope panelu = terminalWidth - m_width.
+
+    /// Sestaví oscilloscope panel jako vektor řetězců (jeden na každý řádek).
+    std::vector<std::string> buildOscilloscope() const;
+
     /**
      * @brief Reads user configuration, initializes the rendering strategy, and sets up terminal bounds.
      * @return true if configuration was successfully applied.

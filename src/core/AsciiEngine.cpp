@@ -130,37 +130,40 @@ bool AsciiEngine::init()
 
 void AsciiEngine::updateTerminalSize()
 {
-    // --- multiplatform terminal size fetching ---
-    // windows returns the size of the whole console buffer, so we have to calculate the actual visible area
 #ifdef _WIN32
     CONSOLE_SCREEN_BUFFER_INFO csbi;
     GetConsoleScreenBufferInfo(GetStdHandle(STD_OUTPUT_HANDLE), &csbi);
     int termW = csbi.srWindow.Right - csbi.srWindow.Left;
     int termH = csbi.srWindow.Bottom - csbi.srWindow.Top;
-#else // linux ioctl gives us the visible area right away
+#else
     struct winsize w;
     ioctl(STDOUT_FILENO, TIOCGWINSZ, &w);
     int termW = w.ws_col - 1;
     int termH = w.ws_row - 1;
 #endif
 
-    int newWidth = termW;
+    int newWidth  = termW;
     int newHeight = static_cast<int>((newWidth / m_aspectRatio) * 0.5);
 
-    if (newHeight > termH)
-    {
+    if (newHeight > termH) {
         newHeight = termH;
-        newWidth = static_cast<int>((newHeight / 0.5) * m_aspectRatio);
+        newWidth  = static_cast<int>((newHeight / 0.5) * m_aspectRatio);
     }
 
-    if (newWidth != m_width || newHeight != m_height)
+    // Ulož šířku terminálu a vypočítej sidebar
+    m_terminalWidth = termW;
+    int newSidebar  = std::max(0, termW - newWidth - 1); // -1 pro separator
+
+    if (newWidth != m_width || newHeight != m_height || newSidebar != m_sidebarW)
     {
-        m_width = newWidth;
-        m_height = newHeight;
+        m_width    = newWidth;
+        m_height   = newHeight;
+        m_sidebarW = newSidebar;
         m_frameBuffer.assign(m_width * m_height, {' ', {0, 0, 0}, {0, 0, 0}});
         std::cout << "\x1b[2J" << std::flush;
     }
 }
+
 
 void AsciiEngine::frameProducerTask()
 {
@@ -433,17 +436,107 @@ void AsciiEngine::processFrameToBuffer(const cv::Mat &frame)
     }
 }
 
+std::vector<std::string> AsciiEngine::buildOscilloscope() const
+{
+    // Výsledek: m_height řetězců, každý délky m_sidebarW.
+    std::vector<std::string> rows(m_height, std::string(m_sidebarW, ' '));
+
+    if (m_sidebarW < 3 || m_height < 3) return rows;
+
+    const int waveW  = m_sidebarW - 1; // -1 pro separační čáru vlevo
+    const int center = m_height / 2;
+
+    // ── 1. Načti vzorky z GuitarInput ──────────────────────────────────
+    std::vector<float> samples(waveW, 0.0f);
+    m_guitarInput.getSamples(samples.data(), waveW);
+
+    // ── 2. Auto-Gain Control ────────────────────────────────────────────
+    // Najdi max amplitudu v tomto framu a normalizuj na ~85% výšky.
+    // Díky tomu reaguje i na velmi tiché signály — čím tiší, tím víc zesílí.
+    // Limit 8× zabraňuje šílenému zesílení čistého ticha (jen šum).
+    float maxAmp = 0.001f;
+    for (float s : samples) maxAmp = std::max(maxAmp, std::abs(s));
+    const float gain = std::min(8.0f, 0.85f / maxAmp);
+
+    // ── 3. Vypočítej Y pozici vlnové funkce pro každý sloupec ──────────
+    std::vector<int> waveY(waveW);
+    for (int x = 0; x < waveW; ++x) {
+        float amp = std::clamp(samples[x] * gain, -1.0f, 1.0f);
+        // center=top half, -1=top, +1=bottom (terminálová Y osa je invertovaná)
+        waveY[x] = center - static_cast<int>(amp * (center - 1));
+        waveY[x] = std::clamp(waveY[x], 0, m_height - 1);
+    }
+
+    // ── 4. Nakresli separator a střední čáru ───────────────────────────
+    for (int y = 0; y < m_height; ++y)
+        rows[y][0] = '|';                        // vertikální separator
+
+    for (int x = 0; x < waveW; ++x)
+        rows[center][x + 1] = '-';               // střední (nulová) čára
+
+    // ── 5. Nakresli vlnovou formu (filled bar od středu k amplitudě) ───
+    //
+    //  Pro každý sloupec x vyplníme znaky od center do waveY[x].
+    //  Různé znaky pro různé vzdálenosti od středu → vizuální gradient:
+    //
+    //    '.' – blízko středu (malá amplituda)
+    //    ':' – střední vzdálenost
+    //    '|' – větší vzdálenost
+    //    '#' – vrchol vlny (nejvzdálenější od středu)
+    //
+    for (int x = 0; x < waveW; ++x) {
+        int lo       = std::min(center, waveY[x]);
+        int hi       = std::max(center, waveY[x]);
+        int barRange = hi - lo; // celková výška baru (0 = ticho)
+
+        for (int y = lo; y <= hi; ++y) {
+            int dist = std::abs(y - center); // vzdálenost od středu
+            char c;
+            if (y == waveY[x]) {
+                c = '#';                     // vrchol vlny
+            } else if (barRange > 0) {
+                float ratio = (float)dist / barRange;
+                if (ratio < 0.3f)      c = '.';
+                else if (ratio < 0.6f) c = ':';
+                else                   c = '|';
+            } else {
+                c = '.';
+            }
+            rows[y][x + 1] = c;
+        }
+    }
+
+    // ── 6. Obarvi celý panel na zeleno (ANSI) ──────────────────────────
+    // Přidáme zelený ANSI kód na začátek a reset na konec každého řádku.
+    // '\x1b[32m' = zelená, '\x1b[0m' = reset.
+    for (int y = 0; y < m_height; ++y) {
+        rows[y] = "\x1b[32m" + rows[y] + "\x1b[0m";
+    }
+
+    return rows;
+}
+
+
 void AsciiEngine::renderBuffer()
 {
     bool useColor = m_currentStrategy->getProperty("Use Color") > 0.5f;
-    bool use8Bit = m_currentStrategy->getProperty("8-bit Colors") > 0.5f;
-    int tolerance = static_cast<int>(m_currentStrategy->getProperty("Color Tolerance"));
+    bool use8Bit  = m_currentStrategy->getProperty("8-bit Colors") > 0.5f;
+    int  tolerance = static_cast<int>(m_currentStrategy->getProperty("Color Tolerance"));
 
+    // ── Oscilloscope sidebar ─────────────────────────────────────────────
+    // Postavíme ho PŘED hlavní smyčkou (jednou na frame).
+    // buildOscilloscope() trvá < 1 ms, výkon neovlivní.
+    std::vector<std::string> sidebar;
+    if (m_sidebarW > 3) {
+        sidebar = buildOscilloscope();
+    }
+
+    // ── Frame string ─────────────────────────────────────────────────────
     std::string frameOutput;
-    frameOutput.reserve(m_width * m_height * 20);
+    frameOutput.reserve((m_width + m_sidebarW + 20) * m_height * 5);
 
-    cv::Vec3b lastColor = cv::Vec3b(255, 255, 255);
-    uchar last8BitIndex = 255;
+    cv::Vec3b lastColor      = cv::Vec3b(255, 255, 255);
+    uchar     last8BitIndex  = 255;
 
     for (int y = 0; y < m_height; ++y)
     {
@@ -451,21 +544,15 @@ void AsciiEngine::renderBuffer()
         {
             ImageUtils::Pixel p = m_frameBuffer[y * m_width + x];
 
-            if (useColor)
-            {
-                if (use8Bit)
-                {
-                    uchar current8BitIndex = ImageUtils::get8BitAnsiIndex(p.fgColor);
-                    if (current8BitIndex != last8BitIndex)
-                    {
-                        frameOutput += ImageUtils::get8BitAnsiCode(current8BitIndex);
-                        last8BitIndex = current8BitIndex;
+            if (useColor) {
+                if (use8Bit) {
+                    uchar cur8 = ImageUtils::get8BitAnsiIndex(p.fgColor);
+                    if (cur8 != last8BitIndex) {
+                        frameOutput += ImageUtils::get8BitAnsiCode(cur8);
+                        last8BitIndex = cur8;
                     }
-                }
-                else
-                {
-                    if (ImageUtils::isColorDifferent(lastColor, p.fgColor, tolerance))
-                    {
+                } else {
+                    if (ImageUtils::isColorDifferent(lastColor, p.fgColor, tolerance)) {
                         frameOutput += ImageUtils::getAnsiFgColor(p.fgColor);
                         lastColor = p.fgColor;
                     }
@@ -473,12 +560,20 @@ void AsciiEngine::renderBuffer()
             }
             frameOutput += p.symbol;
         }
-        if (y < m_height - 1)
-            frameOutput += "\n";
+
+        // ── Připoj oscilloscope řádek ────────────────────────────────────
+        // sidebar[y] obsahuje '\x1b[32m' na začátku a '\x1b[0m' na konci,
+        // takže se automaticky resetuje barva po každém řádku oscilloscope.
+        if (!sidebar.empty() && y < static_cast<int>(sidebar.size())) {
+            frameOutput += sidebar[y];
+            // Po \x1b[0m z oscilloscope musíme obnovit video barvu:
+            if (useColor) lastColor = cv::Vec3b(255, 255, 255); // vynutí re-emit
+        }
+
+        if (y < m_height - 1) frameOutput += "\n";
     }
 
-    if (useColor)
-        frameOutput += "\x1b[0m";
+    if (useColor) frameOutput += "\x1b[0m";
     frameOutput += "\n";
     std::cout << "\x1b[H" << frameOutput << std::flush;
 }
