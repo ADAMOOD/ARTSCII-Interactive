@@ -13,6 +13,7 @@
 #include "strategies/ImageUtilits.h"
 
 #include "audio/AudioEngine.h"
+#include "audio/GuitarInput.h"
 
 /**
  * @class AsciiEngine
@@ -76,6 +77,10 @@ private:
     std::vector<ImageUtils::Pixel> m_prevFrameBuffer;
     float m_motionZones[3] = {0.0f, 0.0f, 0.0f}; // [0]=dole [1]=střed [2]=nahoře
     float m_motionPitchTarget = 0.3f;            // posledni znama vyska pohybu
+
+
+    GuitarInput m_guitarInput;
+    void applyGuitarFX(float fxIntensity, float peakIntensity);
     /**
      * @brief Reads user configuration, initializes the rendering strategy, and sets up terminal bounds.
      * @return true if configuration was successfully applied.

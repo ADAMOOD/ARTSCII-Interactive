@@ -49,6 +49,9 @@
     <ClCompile Include="C:\Users\Kijonka\cvpk\projekt\src\audio\AudioEngine.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
+    <ClCompile Include="C:\Users\Kijonka\cvpk\projekt\src\audio\GuitarInput.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
   </ItemGroup>
   <ItemGroup>
     <CustomBuild Include="C:\Users\Kijonka\cvpk\projekt\CMakeLists.txt" />

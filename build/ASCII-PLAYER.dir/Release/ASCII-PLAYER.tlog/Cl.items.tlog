@@ -14,3 +14,4 @@ C:\Users\Kijonka\cvpk\projekt\src\strategies\EdgeDetections\ComicEdgeDetectionSt
 C:\Users\Kijonka\cvpk\projekt\src\ui\SettingsScreen.cpp;C:\Users\Kijonka\cvpk\projekt\build\ASCII-PLAYER.dir\Release\SettingsScreen.obj
 C:\Users\Kijonka\cvpk\projekt\src\audio\miniaudio_impl.cpp;C:\Users\Kijonka\cvpk\projekt\build\ASCII-PLAYER.dir\Release\miniaudio_impl.obj
 C:\Users\Kijonka\cvpk\projekt\src\audio\AudioEngine.cpp;C:\Users\Kijonka\cvpk\projekt\build\ASCII-PLAYER.dir\Release\AudioEngine.obj
+C:\Users\Kijonka\cvpk\projekt\src\audio\GuitarInput.cpp;C:\Users\Kijonka\cvpk\projekt\build\ASCII-PLAYER.dir\Release\GuitarInput.obj

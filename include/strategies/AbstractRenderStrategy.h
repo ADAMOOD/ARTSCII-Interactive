@@ -15,6 +15,7 @@ protected:
     bool m_useColor = false;        ///< Toggles background/foreground color rendering ON/OFF.
     bool m_use8BitColor = false;    ///< Toggles 8-bit color mode (256 colors) ON/OFF for faster/wider terminal support.
     float m_colorTolerance = 30.0f; ///< Threshold for grouping similar colors together.
+    float m_guitarFXThreshold = 0.5f; ///< Threshold for triggering guitar effects based on audio input.
 
 public:
     /**

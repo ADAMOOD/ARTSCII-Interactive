@@ -5,6 +5,7 @@
 #include "strategies/EdgeDetections/BaseEdgeDetectionStrategy.h"
 #include "strategies/ImageUtilits.h"
 #include <opencv2/core/utils/logger.hpp>
+#include <cmath>
 
 // --- OS dependent libraries  ---
 #ifdef _WIN32
@@ -92,8 +93,15 @@ bool AsciiEngine::init()
     // --- Načtení indexu kamery z nastavení ---
     std::string camStr = ConfigManager::getValFromSettings("camera_index");
     int camIndex = 0; // Výchozí pojistka
-    if (!camStr.empty()) {
-        try { camIndex = std::stoi(camStr); } catch (...) {} // Ochrana kdyby tam někdo napsal písmena
+    if (!camStr.empty())
+    {
+        try
+        {
+            camIndex = std::stoi(camStr);
+        }
+        catch (...)
+        {
+        } // Ochrana kdyby tam někdo napsal písmena
     }
 
 // --- multiplatform opening of webcam ---
@@ -189,6 +197,7 @@ void AsciiEngine::play()
     m_isRunning = true;
 
     m_audioEngine.init();
+    m_guitarInput.init();
 
     m_videoProcessingThread = std::thread(&AsciiEngine::frameProducerTask, this);
     std::cout << "\x1b[2J\x1b[?25l";
@@ -205,11 +214,50 @@ void AsciiEngine::play()
             checkUserInput();
             continue;
         }
+// --- 1. ZÍSKÁNÍ DAT Z KYTARY ---
+        float gLevel = m_guitarInput.getLevel();
+        float gPeak  = m_guitarInput.getPeak();
+
+        float fxThreshold = 1.0f; 
+        if (m_currentStrategy) {
+            fxThreshold = m_currentStrategy->getProperty("Guitar FX Threshold"); 
+        }
+
+        // --- 2. RAW FOLLOWER (Kopíruje fyzickou strunu 1:1) ---
+        float rawOverdrive = (fxThreshold < 0.99f && gLevel > fxThreshold) ? (gLevel - fxThreshold) : 0.0f;
+        float rawPeak = (fxThreshold < 0.99f && gPeak > fxThreshold) ? (gPeak - fxThreshold) : 0.0f;
+
+        static float s_fxIntensity = 0.0f;
+        static float s_peakIntensity = 0.0f;
+        
+        // Změkčíme to jen malinko (0.7f), ať obraz nekmitá v rámci jedné setiny vteřiny
+        s_fxIntensity += (rawOverdrive - s_fxIntensity) * 0.7f; 
+        s_peakIntensity += (rawPeak - s_peakIntensity) * 0.7f;
+
+        // Pokud je overdrive pod prahem, TVRDÝ RESET (žádné doznívání)
+        if (rawOverdrive < 0.01f) s_fxIntensity = 0.0f;
+
+        // --- 3. OPEN CV ZEMĚTŘESENÍ (Tvrdý glitch) ---
+        if (s_fxIntensity > 0.01f) {
+            int shakeAmt = static_cast<int>(s_fxIntensity * 60.0f);
+            if (shakeAmt > 0) {
+                // Vráceno k surovému chaosu (žádné sínusoidy)
+                int offsetX = (rand() % (shakeAmt * 2 + 1)) - shakeAmt;
+                int offsetY = (rand() % (shakeAmt * 2 + 1)) - shakeAmt;
+                
+                cv::Mat translationMatrix = (cv::Mat_<double>(2,3) << 1, 0, offsetX, 0, 1, offsetY);
+                cv::warpAffine(frame, frame, translationMatrix, frame.size(), cv::INTER_LINEAR, cv::BORDER_CONSTANT, cv::Scalar(0,0,0));
+            }
+        }
 
         processFrameToBuffer(frame);
+
+        // --- 4. APLIKACE GLITCHŮ ---
+        applyGuitarFX(s_fxIntensity, s_peakIntensity);
+
         renderBuffer();
-       
-// ====================================================================
+
+        // ====================================================================
         // 3-ZÓNOVÁ MOTION DELTA A ANALÝZA POHYBU
         // ====================================================================
         int motionTop = 0, motionMid = 0, motionBot = 0;
@@ -228,16 +276,23 @@ void AsciiEngine::play()
                     {
                         totalMotion++;
                         motionYSum += y; // Sčítáme pozice pohybu pro výšku tónu
-                        
-                        if (x < minX) minX = x;
-                        if (x > maxX) maxX = x;
+
+                        if (x < minX)
+                            minX = x;
+                        if (x > maxX)
+                            maxX = x;
 
                         // ROZKOUSKOVÁNÍ OBRAZU NA TŘETINY
-                        if (y < m_height / 3) {
+                        if (y < m_height / 3)
+                        {
                             motionTop++;
-                        } else if (y < (m_height * 2) / 3) {
+                        }
+                        else if (y < (m_height * 2) / 3)
+                        {
                             motionMid++;
-                        } else {
+                        }
+                        else
+                        {
                             motionBot++;
                         }
                     }
@@ -249,12 +304,13 @@ void AsciiEngine::play()
         // ====================================================================
         // PŘEVOD NA ZVUKOVÉ PARAMETRY (MNOHEM AGRESIVNĚJŠÍ)
         // ====================================================================
-        
-        // 1. DYNAMICKÝ TÓN: Místo celého obrazu ho určuje TĚŽIŠTĚ POHYBU. 
+
+        // 1. DYNAMICKÝ TÓN: Místo celého obrazu ho určuje TĚŽIŠTĚ POHYBU.
         // Kopneš nohou = hluboký tón. Mávneš rukou nahoře = vysoký tón.
-        static float s_lastPitchRatio = 0.5f; 
+        static float s_lastPitchRatio = 0.5f;
         float pitchRatio = s_lastPitchRatio;
-        if (totalMotion > 10) { 
+        if (totalMotion > 10)
+        {
             float avgMotionY = (float)motionYSum / totalMotion;
             pitchRatio = 1.0f - (avgMotionY / m_height);
             s_lastPitchRatio = pitchRatio; // Pamatuje si tón, když se zastavíš
@@ -262,8 +318,8 @@ void AsciiEngine::play()
 
         // 2. HLASITOSTI ZÓN: Pouhých 25 změněných znaků v zóně probudí daný nástroj na maximum!
         float volHigh = std::min(1.0f, (float)motionTop / 25.0f);
-        float volMid  = std::min(1.0f, (float)motionMid / 35.0f);
-        float volLow  = std::min(1.0f, (float)motionBot / 25.0f);
+        float volMid = std::min(1.0f, (float)motionMid / 35.0f);
+        float volLow = std::min(1.0f, (float)motionBot / 25.0f);
 
         // 3. STEREO A FILTRY
         float rawMotion = std::min(1.0f, static_cast<float>(totalMotion) / 60.0f);
@@ -274,7 +330,6 @@ void AsciiEngine::play()
 
         // Odeslání všech 6 dynamických parametrů!
         m_audioEngine.updateTheremin(pitchRatio, volHigh, volMid, volLow, m_smoothedMotion, stereoWidth);
- 
 
         renderHUD();
         syncFramerate();
@@ -433,7 +488,70 @@ void AsciiEngine::syncFramerate()
     // this will be implemented in the future to sync with the video's original framerate
     std::this_thread::sleep_for(std::chrono::milliseconds(33));
 }
+void AsciiEngine::applyGuitarFX(float fxIntensity, float peakIntensity)
+{
+    if (fxIntensity < 0.01f && peakIntensity < 0.01f) return; 
 
+    bool useColor = false;
+    if (m_currentStrategy) {
+        useColor = m_currentStrategy->getProperty("Use Color") > 0.5f;
+    }
+
+    // Proměnné pro generování tlustých "rozbitých pruhů" (Block Tearing)
+    int currentGlitchBlockSize = 0;
+    int currentGlitchOffset = 0;
+
+    for (int y = 0; y < m_height; ++y)
+    {
+        // 1. DIGITAL BLOCK TEARING (Místo vlnění se trhají celé bloky znaků)
+        if (currentGlitchBlockSize <= 0) {
+            // Šance na vznik nového utrženého bloku
+            if ((rand() % 100) < (fxIntensity * 80.0f)) {
+                // Tloušťka bloku, který ustřelí do strany (1 až 6 řádků)
+                currentGlitchBlockSize = rand() % 6 + 1; 
+                // Vzdálenost ustřelení (velmi chaotické)
+                currentGlitchOffset = (rand() % static_cast<int>(fxIntensity * 80.0f + 2)) - static_cast<int>(fxIntensity * 40.0f + 1);
+            } else {
+                currentGlitchBlockSize = 1; // Další řádek bude normální
+                currentGlitchOffset = 0;
+            }
+        }
+        currentGlitchBlockSize--;
+
+        int rowShift = currentGlitchOffset;
+
+        // Fyzický posun znaků
+        if (rowShift != 0) {
+            std::vector<ImageUtils::Pixel> tempRow(m_width);
+            for (int x = 0; x < m_width; ++x) {
+                int sourceX = std::clamp(x + rowShift, 0, m_width - 1);
+                tempRow[x] = m_frameBuffer[y * m_width + sourceX];
+            }
+            for (int x = 0; x < m_width; ++x) {
+                m_frameBuffer[y * m_width + x] = tempRow[x];
+            }
+        }
+
+        // 2. COLOR MOSH A HARD NOISE
+        for (int x = 0; x < m_width; ++x)
+        {
+            ImageUtils::Pixel& p = m_frameBuffer[y * m_width + x];
+
+            if (useColor && fxIntensity > 0.05f) {
+                // Přepálení na toxické barvy - zasahuje častěji konkrétní kanály (vypadá to víc jako broken codec)
+                if ((rand() % 100) < (fxIntensity * 30.0f)) { 
+                    p.fgColor[1] = 255 - p.fgColor[1]; // Exploze zelené a purpurové
+                } 
+            }
+
+            // Ostrý rozpad - přidán symbol '█' (plný blok) pro drastičtější glitch
+            if ((peakIntensity > 0.1f || fxIntensity > 0.3f) && (rand() % 100) < ((peakIntensity + fxIntensity) * 40.0f)) {
+                const char noiseChars[] = {'#', '@', '█', 'X', '?', '/', '\\', '*'};
+                p.symbol = noiseChars[rand() % 8];
+            }
+        }
+    }
+}
 void AsciiEngine::checkUserInput()
 {
     char c = 0;

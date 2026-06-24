@@ -52,6 +52,7 @@ set(SOURCES
 
     src/audio/miniaudio_impl.cpp
     src/audio/AudioEngine.cpp
+    src/audio/GuitarInput.cpp
 )
 
 add_executable(ASCII-PLAYER ${SOURCES})

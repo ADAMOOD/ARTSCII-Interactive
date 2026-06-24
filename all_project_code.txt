@@ -108,190 +108,321 @@ FILE: C:\Users\Kijonka\cvpk\projekt\src\audio\AudioEngine.cpp
 #include <iostream>
 #include <algorithm>
 #include <cmath>
-#include <random>
+#include <cstdlib>
 
-// PĹ™evodnĂ­k z MIDI noty na Frekvenci (Herz)
-float AudioEngine::midiToFreq(float midiNote) {
-    return 440.0f * std::pow(2.0f, (midiNote - 69.0f) / 12.0f);
+float AudioEngine::midiToFreq(float m) {
+    return 440.0f * std::pow(2.0f, (m - 69.0f) / 12.0f);
 }
 
 // =============================================================================
-// GENERĂTOR AKORDĹ® A ÄŚASU (HudebnĂ­ mozek)
+//  16 AKORDOVĂťCH TVARĹ®
+// =============================================================================
+static const int CHORD_SHAPES[16][5] = {
+    { 4,  7, 11, 14, 19},  // Maj9
+    { 4,  7, 11, 14, 21},  // Maj13
+    { 4,  7,  9, 14, 21},  // Maj6/9
+    { 4,  7, 11, 18, 21},  // Maj9/11
+    { 3,  7, 10, 14, 17},  // Min9/11   â€” Sigur RĂłs
+    { 3,  7, 10, 17, 22},  // Min11+
+    { 3,  7,  9, 14, 17},  // Min6/9
+    { 3,  7, 10, 14, 21},  // Min9/13
+    { 2,  7, 14, 19, 21},  // Sus2+     â€” Hoppipolla
+    { 5,  7, 14, 17, 22},  // Sus4+     â€” anthem
+    { 2,  7, 11, 14, 19},  // Sus2/Maj7
+    { 5,  7, 10, 14, 19},  // Sus4/Min7
+    { 2,  6,  9, 14, 21},  // Lydian
+    { 3,  7, 10, 15, 19},  // Dorian
+    { 4,  7,  9, 14, 18},  // Mixolydian
+    { 3,  6, 10, 14, 20},  // Half-dim9
+};
+
+static const int ROOT_NOTES[] = {38, 40, 41, 43, 45, 47, 48, 50};
+
+// =============================================================================
+//  GENERĂTOR AKORDĹ® + TEXTURE MODE
 // =============================================================================
 void AudioEngine::generateNextChord()
 {
-    // ZĂˇkladnĂ­ noty, kterĂ© k sobÄ› pÄ›knÄ› ladĂ­ (D, E, F, G, A, C)
-    static int lastRoot = 38;
-    int rootNotes[] = { 38, 40, 41, 43, 45, 48 }; 
-    int root = rootNotes[rand() % 6];
+    if (rand() % 100 >= 40)
+        m_curRoot = ROOT_NOTES[rand() % 8];
 
-    // HUDENĂŤ KOUZLO: 40% Ĺˇance, Ĺľe bas zĹŻstane stejnĂ˝ a zmÄ›nĂ­ se jen vrchnĂ­ barva akordu!
-    // VytvĂˇĹ™Ă­ to nĂˇdhernĂ©, plynulĂ© "nebeskĂ©" pĹ™echody.
-    if ((rand() % 100) < 40) {
-        root = lastRoot;
+    m_curShapeIdx = rand() % 16;
+    const int* s  = CHORD_SHAPES[m_curShapeIdx];
+
+    // Frekvence hlasĹŻ â€” stejnĂ© pro vĹˇechny mĂłdy
+    m_targetFreqs[0]  = midiToFreq(m_curRoot - 24);
+    m_targetFreqs[1]  = midiToFreq(m_curRoot - 24) * 1.0015f;
+    m_targetFreqs[2]  = midiToFreq(m_curRoot - 12);
+    m_targetFreqs[3]  = midiToFreq(m_curRoot + s[0] - 12);
+    m_targetFreqs[4]  = midiToFreq(m_curRoot);
+    m_targetFreqs[5]  = midiToFreq(m_curRoot + s[0]);
+    m_targetFreqs[6]  = midiToFreq(m_curRoot + s[1]);
+    m_targetFreqs[7]  = midiToFreq(m_curRoot + s[2]);
+    m_targetFreqs[8]  = midiToFreq(m_curRoot + s[3]);
+    m_targetFreqs[9]  = midiToFreq(m_curRoot + 12);
+    m_targetFreqs[10] = midiToFreq(m_curRoot + s[1] + 12);
+    int pool[] = {m_curRoot+s[4], m_curRoot+s[3]+7, m_curRoot+24, m_curRoot+s[2]+12};
+    m_targetFreqs[11] = midiToFreq(pool[rand() % 4]);
+
+    // =========================================================================
+    //  TEXTURE MODE â€” charakter celĂ©ho zvuku
+    //
+    //  FULL (50%):      Sigur RĂłs â€” plnĂ© smyÄŤce, vĹˇe v rovnovĂˇze
+    //  CELESTIAL (25%): Brian Eno / Aphex Twin â€” basy skoro zmizĂ­, jen vĂ˝Ĺˇky
+    //  SPARSE (15%):    Radiohead ambient â€” jen root+kvinta+shimmer, ticho mluvĂ­
+    //  GRITTY (10%):    My Bloody Valentine â€” tremolo, otevĹ™enĂ˝ filtr, Ĺˇum
+    // =========================================================================
+    int modeRoll = rand() % 100;
+
+    if (modeRoll < 50) {
+        // â”€â”€ FULL â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+        m_textureMode = TextureMode::FULL;
+        m_targetVols[0] = 0.22f; m_targetVols[1] = 0.20f;
+        m_targetVols[2] = 0.14f; m_targetVols[3] = 0.09f;
+        m_targetVols[4] = 0.08f; m_targetVols[5] = 0.08f;
+        m_targetVols[6] = 0.07f; m_targetVols[7] = 0.07f;
+        m_targetVols[8] = 0.06f; m_targetVols[9] = 0.06f;
+        m_targetVols[10]= 0.05f; m_targetVols[11]= 0.07f;
+        m_filterTarget  = 0.048f + (rand()%15)/1000.0f; // 0.048â€“0.063
+        m_echoWetTarget = 0.12f + (rand()%15)/100.0f;   // 0.12â€“0.27
+        // LFO: normĂˇlnĂ­ organickĂ© dĂ˝chĂˇnĂ­
+        for (int i = 0; i < 12; i++) m_lfoSpeeds[i] = 0.05f + i * 0.013f;
+
+    } else if (modeRoll < 75) {
+        // â”€â”€ CELESTIAL â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+        // Basy skoro zmizĂ­ â€” zĹŻstanou jen ÄŤistĂ© vĂ˝Ĺˇky a shimmer.
+        // Jako Aphex Twin "Rhubarb" nebo Brian Eno "Discreet Music".
+        // Paradox: bez basĹŻ to znĂ­ mnohem vÄ›tĹˇĂ­ a nekoneÄŤnÄ›jĹˇĂ­.
+        m_textureMode = TextureMode::CELESTIAL;
+        m_targetVols[0] = 0.02f; m_targetVols[1] = 0.02f;  // sub-bas: skoro nic
+        m_targetVols[2] = 0.03f; m_targetVols[3] = 0.02f;  // bas: Ĺˇepot
+        m_targetVols[4] = 0.04f; m_targetVols[5] = 0.04f;  // stĹ™ed: jemnĂ˝
+        m_targetVols[6] = 0.04f; m_targetVols[7] = 0.04f;
+        m_targetVols[8] = 0.05f; m_targetVols[9] = 0.13f;  // vĂ˝Ĺˇky: dominantnĂ­
+        m_targetVols[10]= 0.12f; m_targetVols[11]= 0.15f;  // shimmer: zpĂ­vĂˇ
+        m_filterTarget  = 0.068f; // otevĹ™enÄ›jĹˇĂ­ = vĂ­ce vzduĹˇnĂ˝ pĹ™echod
+        m_echoWetTarget = 0.45f;  // hodnÄ› echa â€” prĂˇzdnĂ˝ prostor mezi vĂ˝Ĺˇkami
+        // VĂ˝Ĺˇky dĂ˝chajĂ­ rychleji, bas skoro nehybnĂ˝
+        for (int i = 0;  i < 8;  i++) m_lfoSpeeds[i] = 0.03f + i * 0.007f;
+        for (int i = 8;  i < 12; i++) m_lfoSpeeds[i] = 0.18f + (i-8) * 0.09f;
+
+    } else if (modeRoll < 90) {
+        // â”€â”€ SPARSE â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+        // Jen 5 hlasĹŻ ze 12 â€” root, kvinta, melodie, shimmer.
+        // Zbytek ĂşplnÄ› ztichne. Ticho je souÄŤĂˇst hudby (Radiohead).
+        m_textureMode = TextureMode::SPARSE;
+        m_targetVols[0] = 0.16f; m_targetVols[1] = 0.14f;  // bas zĹŻstane silnĂ˝
+        m_targetVols[2] = 0.08f; m_targetVols[3] = 0.00f;  // jen root, ne barva
+        m_targetVols[4] = 0.06f; m_targetVols[5] = 0.00f;  // fundamentĂˇl
+        m_targetVols[6] = 0.00f; m_targetVols[7] = 0.00f;  // stĹ™ed: ticho
+        m_targetVols[8] = 0.00f; m_targetVols[9] = 0.09f;  // oktĂˇva vĂ˝Ĺˇky
+        m_targetVols[10]= 0.08f; m_targetVols[11]= 0.10f;  // shimmer + melodie
+        m_filterTarget  = 0.028f; // velmi tmavĂ© â€” melancholickĂˇ tma
+        m_echoWetTarget = 0.58f;  // echo vyplĹuje ticho po ztiĹˇenĂ˝ch hlasech
+        for (int i = 0; i < 12; i++) m_lfoSpeeds[i] = 0.022f + i * 0.004f; // nejpomalejĹˇĂ­
+
+    } else {
+        // â”€â”€ GRITTY â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+        // My Bloody Valentine efekt: tremolo na stĹ™ednĂ­ch hlasech.
+        // PomalĂ© amplitudovĂ© kolĂ­sĂˇnĂ­ (0.3â€“0.6 Hz) = "wahĂˇnĂ­" jako trsĂˇtko.
+        // OtevĹ™enÄ›jĹˇĂ­ filtr = slyĹˇĂ­Ĺˇ harmoniky sawtooth vlny.
+        m_textureMode = TextureMode::GRITTY;
+        m_targetVols[0] = 0.20f; m_targetVols[1] = 0.18f;
+        m_targetVols[2] = 0.12f; m_targetVols[3] = 0.09f;
+        m_targetVols[4] = 0.09f; m_targetVols[5] = 0.08f;
+        m_targetVols[6] = 0.08f; m_targetVols[7] = 0.07f;
+        m_targetVols[8] = 0.07f; m_targetVols[9] = 0.06f;
+        m_targetVols[10]= 0.06f; m_targetVols[11]= 0.07f;
+        m_filterTarget  = 0.088f; // otevĹ™enĂ˝ filtr = slyĹˇĂ­Ĺˇ harmoniky = grit
+        m_echoWetTarget = 0.22f;
+        // TREMOLO: bas klidnĂ˝, stĹ™ed kolĂ­sĂˇ, vĂ˝Ĺˇky mĂ­rnĂ© flutter
+        m_lfoSpeeds[0] = 0.05f;  m_lfoSpeeds[1] = 0.06f;  // bas: klidnĂ˝
+        m_lfoSpeeds[2] = 0.38f;  m_lfoSpeeds[3] = 0.45f;  // TREMOLO stĹ™ed
+        m_lfoSpeeds[4] = 0.55f;  m_lfoSpeeds[5] = 0.48f;  // TREMOLO
+        m_lfoSpeeds[6] = 0.32f;  m_lfoSpeeds[7] = 0.41f;  // TREMOLO
+        m_lfoSpeeds[8] = 0.18f;  m_lfoSpeeds[9] = 0.12f;  // vĂ˝Ĺˇky: flutter
+        m_lfoSpeeds[10]= 0.09f;  m_lfoSpeeds[11]= 0.15f;
     }
-    lastRoot = root;
-
-    // NĂˇdhernĂ©, melancholickĂ© a zasnÄ›nĂ© akordy (posuny vĹŻÄŤi koĹ™enovĂ© notÄ›)
-    std::vector<std::vector<int>> chordShapes = {
-        {0, 4, 7, 11, 14}, // Maj9 (KrĂˇsnĂ˝, snovĂ˝, optimistickĂ˝)
-        {0, 3, 7, 10, 14}, // Min9 (SmutnĂ˝, hlubokĂ˝)
-        {0, 5, 7, 10, 15}, // Min11 (FilmovĂ˝, tajemnĂ˝)
-        {0, 2, 7, 14, 19}, // Sus2/add9 (Velmi otevĹ™enĂ˝, levitujĂ­cĂ­)
-        {0, 5, 7, 14, 17}  // Sus4 (Sigur RĂłs klasika)
-    };
-    
-    auto shape = chordShapes[rand() % chordShapes.size()];
-
-    // ROZLOĹ˝ENĂŤ 12 HLASĹ® DO OBĹĂŤHO PROSTORU (Voicing)
-    // Basy
-    m_targetFreqs[0] = midiToFreq(root - 12);     
-    m_targetFreqs[1] = midiToFreq(root - 12) * 1.002f; 
-    
-    // TÄ›lo akordu (stĹ™edy)
-    m_targetFreqs[2] = midiToFreq(root);
-    m_targetFreqs[3] = midiToFreq(root) * 0.995f; 
-    m_targetFreqs[4] = midiToFreq(root + shape[1]);
-    m_targetFreqs[5] = midiToFreq(root + shape[2]);
-    m_targetFreqs[6] = midiToFreq(root + shape[2]) * 1.008f;
-    
-    // VĂ˝Ĺˇky a barva (Micro-harmonies)
-    m_targetFreqs[7] = midiToFreq(root + shape[3]); 
-    m_targetFreqs[8] = midiToFreq(root + shape[4]);
-    m_targetFreqs[9] = midiToFreq(root + shape[4]) * 0.990f;
-    
-    // AndÄ›lskĂ˝ prach ĂşplnÄ› nahoĹ™e (Shimmer)
-    m_targetFreqs[10] = midiToFreq(root + shape[1] + 12);
-    m_targetFreqs[11] = midiToFreq(root + shape[4] + 12);
-
-    // NĂˇhodnĂ©, ale silnÄ›jĹˇĂ­ hlasitosti, aĹĄ zvuk nevymĂ­rĂˇ
-    for(int i = 0; i < NUM_VOICES; i++) {
-        m_targetVols[i] = 0.08f + static_cast<float>(rand() % 100) / 1500.0f;
-    }
-    // Basy drĹľĂ­ stabilitu
-    m_targetVols[0] = 0.30f; 
-    m_targetVols[1] = 0.30f;
 }
 
-void AudioEngine::updateTheremin(float pitchRatio, float volHigh, float volMid, float volLow, float filterMotion, float stereoWidth)
+// =============================================================================
+//  AUDIO CALLBACK
+// =============================================================================
+void AudioEngine::data_callback(ma_device* pDevice, void* pOutput,
+                                  const void* /*pInput*/, ma_uint32 frameCount)
+{
+    AudioEngine* e = (AudioEngine*)pDevice->pUserData;
+    e->m_timeEngine += (double)frameCount / 48000.0;
+
+    // Slew limitery frekvencĂ­ (rĹŻznĂ© rychlosti = hlasy se pĹ™elĂ­vajĂ­ postupnÄ›)
+    static const float FREQ_SLEW[12] = {
+        0.08f, 0.08f, 0.05f, 0.04f,
+        0.03f, 0.03f, 0.025f, 0.025f,
+        0.018f, 0.015f, 0.010f, 0.020f,
+    };
+
+    for (int i = 0; i < 12; ++i) {
+        e->m_currentFreqs[i] += (e->m_targetFreqs[i] - e->m_currentFreqs[i]) * FREQ_SLEW[i];
+        e->m_currentVols[i]  += (e->m_targetVols[i]  - e->m_currentVols[i])  * 0.012f;
+    }
+
+    // Slew pro filtr a echo wet (pomalĂ© = hladkĂ˝ pĹ™echod mezi mĂłdy)
+    e->m_filterCur   += (e->m_filterTarget   - e->m_filterCur)   * 0.006f;
+    e->m_echoWetCur  += (e->m_echoWetTarget  - e->m_echoWetCur)  * 0.008f;
+
+    // LFO + amplitudy: kaĹľdĂ˝ hlas pouĹľĂ­vĂˇ SVOU rychlost z textureMode
+    for (int i = 0; i < 12; ++i) {
+        float lfo1 = sinf((float)e->m_timeEngine * e->m_lfoSpeeds[i]);
+        float lfo2 = sinf((float)e->m_timeEngine * e->m_lfoSpeeds[i] * 1.618f) * 0.25f;
+        float lfo  = 0.70f + 0.30f * (lfo1 + lfo2);
+
+        ma_waveform_set_frequency(&e->m_voices[i], e->m_currentFreqs[i]);
+        ma_waveform_set_amplitude(&e->m_voices[i], (double)(e->m_currentVols[i] * lfo));
+    }
+
+    // Mix hlasĹŻ
+    float* pOut = (float*)pOutput;
+    ma_waveform_read_pcm_frames(&e->m_voices[0], pOut, frameCount, NULL);
+    for (int i = 1; i < 12; ++i)
+        ma_waveform_read_pcm_frames(&e->m_voices[i], e->m_mixBuffers[i].data(), frameCount, NULL);
+
+    // LPF s pomalĂ˝m LFO pohybem (m_filterCur = nastavuje textureMode)
+    float filterLFO = e->m_filterCur + 0.010f * sinf((float)e->m_timeEngine * 0.07f);
+
+    for (ma_uint32 n = 0; n < frameCount; ++n) {
+        ma_uint32 si = n * 2;
+        float rawL = pOut[si], rawR = pOut[si + 1];
+
+        for (int v = 1; v < 12; ++v) {
+            float pan = (v % 2 == 0) ? 0.25f : 0.85f;
+            rawL += e->m_mixBuffers[v][si]     * (1.0f - pan);
+            rawR += e->m_mixBuffers[v][si + 1] * pan;
+        }
+
+        // 2-pole Moog LPF
+        e->m_lpf1_L += filterLFO * (rawL - e->m_lpf1_L);
+        e->m_lpf2_L += filterLFO * (e->m_lpf1_L - e->m_lpf2_L);
+        e->m_lpf1_R += filterLFO * (rawR - e->m_lpf1_R);
+        e->m_lpf2_R += filterLFO * (e->m_lpf1_R - e->m_lpf2_R);
+        float dryL = e->m_lpf2_L;
+        float dryR = e->m_lpf2_R;
+
+        // â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+        //  PING-PONG ECHO  (shoegaze klasika)
+        //
+        //  L kanĂˇl ÄŤte odraz po 0.3s, R kanĂˇl ÄŤte odraz po 0.6s.
+        //  NavĂ­c si navzĂˇjem pĹ™ehazujĂ­ signĂˇl (cross-feed) â†’ zvuk "skĂˇÄŤe" Lâ†’Râ†’L
+        //  Hlasitost echa se mÄ›nĂ­ s textureMode (CELESTIAL = hodnÄ›, FULL = mĂ©nÄ›)
+        // â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+        int eRL = (e->m_echoIdx - ECHO_TAP_L + ECHO_SIZE) % ECHO_SIZE;
+        int eRR = (e->m_echoIdx - ECHO_TAP_R + ECHO_SIZE) % ECHO_SIZE;
+        float echoL = e->m_echoBufL[eRL];
+        float echoR = e->m_echoBufR[eRR];
+
+        // Cross-ping: L ÄŤte z R bufferu a naopak â†’ ping-pong mezi kanĂˇly
+        e->m_echoBufL[e->m_echoIdx] = dryL + echoR * 0.55f;
+        e->m_echoBufR[e->m_echoIdx] = dryR + echoL * 0.55f;
+        float echoMixL = dryL + echoL * e->m_echoWetCur;
+        float echoMixR = dryR + echoR * e->m_echoWetCur;
+        e->m_echoIdx = (e->m_echoIdx + 1) % ECHO_SIZE;
+
+        // â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+        //  KATEDRĂLNĂŤ REVERB (echoMix â†’ reverb â†’ vĂ˝stup)
+        // â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+        int chorus = (int)(sinf((float)e->m_timeEngine * 0.4f) * 60.0f);
+        int rIdxL  = (e->m_delayWriteIdx - DELAY_L + DELAY_SIZE + chorus)  % DELAY_SIZE;
+        int rIdxR  = (e->m_delayWriteIdx - DELAY_R + DELAY_SIZE - chorus)  % DELAY_SIZE;
+
+        float wetL = e->m_delayBufL[rIdxL];
+        float wetR = e->m_delayBufR[rIdxR];
+        float cL   = wetL * 0.85f + wetR * 0.15f;
+        float cR   = wetR * 0.85f + wetL * 0.15f;
+
+        e->m_delayBufL[e->m_delayWriteIdx] = std::tanh(echoMixL + cL * 0.82f);
+        e->m_delayBufR[e->m_delayWriteIdx] = std::tanh(echoMixR + cR * 0.82f);
+
+        pOut[si]     = std::tanh(echoMixL * 0.55f + cL * 0.95f);
+        pOut[si + 1] = std::tanh(echoMixR * 0.55f + cR * 0.95f);
+
+        e->m_delayWriteIdx = (e->m_delayWriteIdx + 1) % DELAY_SIZE;
+    }
+}
+
+// =============================================================================
+//  UPDATE + CHORD TIMING
+// =============================================================================
+void AudioEngine::updateTheremin(float, float, float, float, float, float)
 {
     if (!m_isInitialized) return;
 
     auto now = std::chrono::steady_clock::now();
-    float elapsedSeconds = std::chrono::duration<float>(now - m_lastChordTime).count();
-
-    // Akordy se stĹ™Ă­dajĂ­ rychleji a plynuleji
-    if (elapsedSeconds > m_chordDuration) {
+    float elapsed = std::chrono::duration<float>(now - m_lastChordTime).count();
+    if (elapsed >= m_chordDuration) {
         generateNextChord();
         m_lastChordTime = now;
-        
-        // NovĂ˝ akord se vygeneruje kaĹľdĂ˝ch 5 aĹľ 10 vteĹ™in (nedovolĂ­ to ticho!)
-        m_chordDuration = 5.0f + static_cast<float>(rand() % 100) / 20.0f;
+        int roll = rand() % 100;
+        if      (roll < 40) m_chordDuration = 3.0f  + (rand() % 40) / 10.0f;
+        else if (roll < 80) m_chordDuration = 7.0f  + (rand() % 60) / 10.0f;
+        else                m_chordDuration = 13.0f + (rand() % 70) / 10.0f;
+    }
+
+    // MelodickĂ˝ hlas se pĹ™eladĂ­ kaĹľdĂ˝ch 2â€“6 s
+    float mElapsed = std::chrono::duration<float>(now - m_lastMelodyTime).count();
+    if (mElapsed >= m_melodyDuration) {
+        m_lastMelodyTime = now;
+        m_melodyDuration = 2.0f + (rand() % 40) / 10.0f;
+        const int* s = CHORD_SHAPES[m_curShapeIdx];
+        int pool[] = {
+            m_curRoot + s[4],       m_curRoot + s[4] + 7,
+            m_curRoot + s[3] + 12, m_curRoot + s[2] + 12,
+            m_curRoot + s[4] - 7,  m_curRoot + s[3] + 5,
+        };
+        m_targetFreqs[11] = midiToFreq((float)pool[rand() % 6]);
     }
 }
 
 // =============================================================================
-// ZVUKOVĂť ENGING A EFEKTY
+//  INIT
 // =============================================================================
-void AudioEngine::data_callback(ma_device* pDevice, void* pOutput, const void* /*pInput*/, ma_uint32 frameCount)
-{
-    AudioEngine* engine = (AudioEngine*)pDevice->pUserData;
-    double dt = (double)frameCount / 48000.0;
-    engine->m_timeEngine += dt;
-
-    for(int i = 0; i < NUM_VOICES; i++) {
-        // KOUZLO MIKROHARMONIĂŤ: KaĹľdĂ˝ hlas cestuje do novĂ© noty JINOU rychlostĂ­!
-        // To zpĹŻsobuje, Ĺľe se akord bÄ›hem tÄ›ch 5 vteĹ™in pĹ™elĂ©vĂˇ jak ĹľivĂ˝ organismus.
-        float glideSpeed = 0.002f + (i * 0.0005f); 
-        
-        engine->m_currentFreqs[i] += (engine->m_targetFreqs[i] - engine->m_currentFreqs[i]) * glideSpeed;
-        engine->m_currentVols[i]  += (engine->m_targetVols[i] - engine->m_currentVols[i]) * 0.02f;
-        
-        ma_waveform_set_frequency(&engine->m_voices[i], engine->m_currentFreqs[i]);
-        
-        // PomalĂ© LFO, aby zvuk dĂ˝chal a "pulzoval"
-        float lfo = 0.7f + 0.3f * sin(engine->m_timeEngine * (0.05 + i * 0.013));
-        ma_waveform_set_amplitude(&engine->m_voices[i], engine->m_currentVols[i] * lfo);
-    }
-
-    float* pOutF32 = (float*)pOutput;
-    ma_waveform_read_pcm_frames(&engine->m_voices[0], pOutF32, frameCount, NULL);
-    
-    for(int i = 1; i < NUM_VOICES; ++i) {
-        ma_waveform_read_pcm_frames(&engine->m_voices[i], engine->m_mixBuffers[i].data(), frameCount, NULL);
-    }
-
-    // Filtr je o nÄ›co otevĹ™enÄ›jĹˇĂ­, aby vynikly harmonie stĹ™edĹŻ
-    float filterLFO = 0.03f + 0.02f * sin(engine->m_timeEngine * 0.1f);
-
-    for (ma_uint32 i = 0; i < frameCount * 2; i += 2) { 
-        float rawSampleL = pOutF32[i]; 
-        float rawSampleR = pOutF32[i+1];
-        
-        for(int v = 1; v < NUM_VOICES; ++v) {
-            float panL = (v % 2 == 0) ? 0.2f : 1.0f;
-            float panR = (v % 2 == 0) ? 1.0f : 0.2f;
-            rawSampleL += engine->m_mixBuffers[v][i] * panL;
-            rawSampleR += engine->m_mixBuffers[v][i+1] * panR;
-        }
-
-        engine->m_lpf1_L += filterLFO * (rawSampleL - engine->m_lpf1_L);
-        engine->m_lpf2_L += filterLFO * (engine->m_lpf1_L - engine->m_lpf2_L);
-        engine->m_lpf1_R += filterLFO * (rawSampleR - engine->m_lpf1_R);
-        engine->m_lpf2_R += filterLFO * (engine->m_lpf1_R - engine->m_lpf2_R);
-
-        float dryL = engine->m_lpf2_L;
-        float dryR = engine->m_lpf2_R;
-        float wetL = engine->m_delayBufferL[engine->m_delayIndex];
-        float wetR = engine->m_delayBufferR[engine->m_delayIndex];
-
-        engine->m_delayBufferL[engine->m_delayIndex] = std::tanh(dryL + (wetL * 0.88f));
-        engine->m_delayBufferR[engine->m_delayIndex] = std::tanh(dryR + (wetR * 0.88f));
-
-        pOutF32[i]   = std::tanh((dryL * 0.6f) + (wetL * 1.0f));
-        pOutF32[i+1] = std::tanh((dryR * 0.6f) + (wetR * 1.0f));
-
-        engine->m_delayIndex = (engine->m_delayIndex + 1) % (48000 * 2);
-    }
-}
-
 bool AudioEngine::init()
 {
-    ma_device_config deviceConfig = ma_device_config_init(ma_device_type_playback);
-    deviceConfig.playback.format   = ma_format_f32;
-    deviceConfig.playback.channels = 2;
-    deviceConfig.sampleRate        = 48000;
-    deviceConfig.dataCallback      = data_callback;
-    deviceConfig.pUserData         = this;
+    ma_device_config cfg = ma_device_config_init(ma_device_type_playback);
+    cfg.playback.format   = ma_format_f32;
+    cfg.playback.channels = 2;
+    cfg.sampleRate        = 48000;
+    cfg.dataCallback      = data_callback;
+    cfg.pUserData         = this;
 
-    if (ma_device_init(NULL, &deviceConfig, &m_device) != MA_SUCCESS) {
+    if (ma_device_init(NULL, &cfg, &m_device) != MA_SUCCESS) {
+        std::cerr << "[AudioEngine] Nelze inicializovat audio.\n";
         return false;
     }
 
-    m_delayBufferL.resize(48000 * 2, 0.0f);
-    m_delayBufferR.resize(48000 * 2, 0.0f);
+    m_delayBufL.assign(DELAY_SIZE, 0.0f);
+    m_delayBufR.assign(DELAY_SIZE, 0.0f);
+    m_echoBufL.assign(ECHO_SIZE, 0.0f);
+    m_echoBufR.assign(ECHO_SIZE, 0.0f);
 
-    m_lastChordTime = std::chrono::steady_clock::now();
+    m_lastChordTime  = std::chrono::steady_clock::now();
+    m_lastMelodyTime = std::chrono::steady_clock::now();
     generateNextChord();
 
-    for(int i=0; i<NUM_VOICES; i++) {
-        m_currentFreqs[i] = m_targetFreqs[i];
-        m_currentVols[i]  = 0.0f; 
-    }
-
-    for(int i = 0; i < NUM_VOICES; ++i) {
+    for (int i = 0; i < 12; ++i) {
         m_mixBuffers[i].resize(48000 * 2, 0.0f);
-        
+        m_currentFreqs[i] = m_targetFreqs[i];
+        m_currentVols[i]  = 0.0f;
+
         ma_waveform_type type = ma_waveform_type_sawtooth;
-        if (i == 0 || i == 1) type = ma_waveform_type_triangle;
-        
-        ma_waveform_config config = ma_waveform_config_init(
-            m_device.playback.format, m_device.playback.channels, m_device.sampleRate,
-            type, 0.0, m_targetFreqs[i]
-        );
-        ma_waveform_init(&config, &m_voices[i]);
+        if (i <= 1) type = ma_waveform_type_triangle;
+        if (i >= 9) type = ma_waveform_type_sine;
+
+        ma_waveform_config wc = ma_waveform_config_init(
+            m_device.playback.format, m_device.playback.channels,
+            m_device.sampleRate, type, 0.0, m_targetFreqs[i]);
+        ma_waveform_init(&wc, &m_voices[i]);
     }
 
+    m_chordDuration = 9.0f + (rand() % 60) / 10.0f;
     ma_device_start(&m_device);
     m_isInitialized = true;
     return true;
@@ -299,8 +430,81 @@ bool AudioEngine::init()
 
 AudioEngine::~AudioEngine()
 {
+    if (m_isInitialized) ma_device_uninit(&m_device);
+}
+
+
+
+============================================================
+FILE: C:\Users\Kijonka\cvpk\projekt\src\audio\GuitarInput.cpp
+============================================================
+
+#include "audio/GuitarInput.h"
+#include <iostream>
+#include <cmath>
+#include <algorithm>
+
+void GuitarInput::capture_callback(ma_device* pDevice, void* pOutput, const void* pInput, ma_uint32 frameCount)
+{
+    GuitarInput* gi = (GuitarInput*)pDevice->pUserData;
+    if (!pInput) return;
+
+    const float* pInF32 = (const float*)pInput;
+    float sumSquares = 0.0f;
+    float currentPeak = 0.0f;
+
+    for (ma_uint32 i = 0; i < frameCount * pDevice->capture.channels; ++i) {
+        float sample = pInF32[i];
+        sumSquares += sample * sample;
+        if (std::abs(sample) > currentPeak) {
+            currentPeak = std::abs(sample);
+        }
+    }
+
+    float rms = std::sqrt(sumSquares / (frameCount * pDevice->capture.channels));
+
+// Noise Gate zvedneme jen nepatrnÄ›, aĹĄ chytne mutnutĂ­ strun
+    if (rms < 0.005f) {
+        rms = 0.0f;
+        currentPeak = 0.0f;
+    }
+
+    float targetRms = std::min(rms * 10.0f, 1.0f);
+    float targetPeak = std::min(currentPeak * 5.0f, 1.0f);
+
+    float oldRms = gi->m_rmsLevel.load();
+    // OPRAVA: PĂˇd (release) uĹľ nenĂ­ lĂ­nĂ˝ (0.01), ale velmi rychlĂ˝ (0.4f)!
+    // To znamenĂˇ, Ĺľe to zrcadlĂ­ fyzickĂ˝ zvuk struny. ZtlumĂ­Ĺˇ = spadne to.
+    float newRms = oldRms + (targetRms - oldRms) * (targetRms > oldRms ? 0.8f : 0.4f); 
+    
+    gi->m_rmsLevel.store(newRms); 
+    gi->m_peakLevel.store(targetPeak);
+}
+
+bool GuitarInput::init()
+{
+    ma_device_config captureConfig = ma_device_config_init(ma_device_type_capture);
+    captureConfig.capture.format   = ma_format_f32;
+    captureConfig.capture.channels = 1; // Kytara z komba je mono
+    captureConfig.sampleRate       = 48000;
+    captureConfig.dataCallback     = capture_callback;
+    captureConfig.pUserData        = this;
+
+    // NULL znamenĂˇ vĂ˝chozĂ­ nahrĂˇvacĂ­ zaĹ™Ă­zenĂ­ z Windows
+    if (ma_device_init(NULL, &captureConfig, &m_captureDevice) != MA_SUCCESS) {
+        std::cerr << "[GuitarInput] Nelze inicializovat zachytavani kytary.\n";
+        return false;
+    }
+    
+    ma_device_start(&m_captureDevice);
+    m_isInitialized = true;
+    return true;
+}
+
+GuitarInput::~GuitarInput()
+{
     if (m_isInitialized) {
-        ma_device_uninit(&m_device);
+        ma_device_uninit(&m_captureDevice);
     }
 }
 
@@ -326,6 +530,7 @@ FILE: C:\Users\Kijonka\cvpk\projekt\src\core\AsciiEngine.cpp
 #include "strategies/EdgeDetections/BaseEdgeDetectionStrategy.h"
 #include "strategies/ImageUtilits.h"
 #include <opencv2/core/utils/logger.hpp>
+#include <cmath>
 
 // --- OS dependent libraries  ---
 #ifdef _WIN32
@@ -413,8 +618,15 @@ bool AsciiEngine::init()
     // --- NaÄŤtenĂ­ indexu kamery z nastavenĂ­ ---
     std::string camStr = ConfigManager::getValFromSettings("camera_index");
     int camIndex = 0; // VĂ˝chozĂ­ pojistka
-    if (!camStr.empty()) {
-        try { camIndex = std::stoi(camStr); } catch (...) {} // Ochrana kdyby tam nÄ›kdo napsal pĂ­smena
+    if (!camStr.empty())
+    {
+        try
+        {
+            camIndex = std::stoi(camStr);
+        }
+        catch (...)
+        {
+        } // Ochrana kdyby tam nÄ›kdo napsal pĂ­smena
     }
 
 // --- multiplatform opening of webcam ---
@@ -510,6 +722,7 @@ void AsciiEngine::play()
     m_isRunning = true;
 
     m_audioEngine.init();
+    m_guitarInput.init();
 
     m_videoProcessingThread = std::thread(&AsciiEngine::frameProducerTask, this);
     std::cout << "\x1b[2J\x1b[?25l";
@@ -526,11 +739,50 @@ void AsciiEngine::play()
             checkUserInput();
             continue;
         }
+// --- 1. ZĂŤSKĂNĂŤ DAT Z KYTARY ---
+        float gLevel = m_guitarInput.getLevel();
+        float gPeak  = m_guitarInput.getPeak();
+
+        float fxThreshold = 1.0f; 
+        if (m_currentStrategy) {
+            fxThreshold = m_currentStrategy->getProperty("Guitar FX Threshold"); 
+        }
+
+        // --- 2. RAW FOLLOWER (KopĂ­ruje fyzickou strunu 1:1) ---
+        float rawOverdrive = (fxThreshold < 0.99f && gLevel > fxThreshold) ? (gLevel - fxThreshold) : 0.0f;
+        float rawPeak = (fxThreshold < 0.99f && gPeak > fxThreshold) ? (gPeak - fxThreshold) : 0.0f;
+
+        static float s_fxIntensity = 0.0f;
+        static float s_peakIntensity = 0.0f;
+        
+        // ZmÄ›kÄŤĂ­me to jen malinko (0.7f), aĹĄ obraz nekmitĂˇ v rĂˇmci jednĂ© setiny vteĹ™iny
+        s_fxIntensity += (rawOverdrive - s_fxIntensity) * 0.7f; 
+        s_peakIntensity += (rawPeak - s_peakIntensity) * 0.7f;
+
+        // Pokud je overdrive pod prahem, TVRDĂť RESET (ĹľĂˇdnĂ© doznĂ­vĂˇnĂ­)
+        if (rawOverdrive < 0.01f) s_fxIntensity = 0.0f;
+
+        // --- 3. OPEN CV ZEMÄšTĹESENĂŤ (TvrdĂ˝ glitch) ---
+        if (s_fxIntensity > 0.01f) {
+            int shakeAmt = static_cast<int>(s_fxIntensity * 60.0f);
+            if (shakeAmt > 0) {
+                // VrĂˇceno k surovĂ©mu chaosu (ĹľĂˇdnĂ© sĂ­nusoidy)
+                int offsetX = (rand() % (shakeAmt * 2 + 1)) - shakeAmt;
+                int offsetY = (rand() % (shakeAmt * 2 + 1)) - shakeAmt;
+                
+                cv::Mat translationMatrix = (cv::Mat_<double>(2,3) << 1, 0, offsetX, 0, 1, offsetY);
+                cv::warpAffine(frame, frame, translationMatrix, frame.size(), cv::INTER_LINEAR, cv::BORDER_CONSTANT, cv::Scalar(0,0,0));
+            }
+        }
 
         processFrameToBuffer(frame);
+
+        // --- 4. APLIKACE GLITCHĹ® ---
+        applyGuitarFX(s_fxIntensity, s_peakIntensity);
+
         renderBuffer();
-       
-// ====================================================================
+
+        // ====================================================================
         // 3-ZĂ“NOVĂ MOTION DELTA A ANALĂťZA POHYBU
         // ====================================================================
         int motionTop = 0, motionMid = 0, motionBot = 0;
@@ -549,16 +801,23 @@ void AsciiEngine::play()
                     {
                         totalMotion++;
                         motionYSum += y; // SÄŤĂ­tĂˇme pozice pohybu pro vĂ˝Ĺˇku tĂłnu
-                        
-                        if (x < minX) minX = x;
-                        if (x > maxX) maxX = x;
+
+                        if (x < minX)
+                            minX = x;
+                        if (x > maxX)
+                            maxX = x;
 
                         // ROZKOUSKOVĂNĂŤ OBRAZU NA TĹETINY
-                        if (y < m_height / 3) {
+                        if (y < m_height / 3)
+                        {
                             motionTop++;
-                        } else if (y < (m_height * 2) / 3) {
+                        }
+                        else if (y < (m_height * 2) / 3)
+                        {
                             motionMid++;
-                        } else {
+                        }
+                        else
+                        {
                             motionBot++;
                         }
                     }
@@ -570,12 +829,13 @@ void AsciiEngine::play()
         // ====================================================================
         // PĹEVOD NA ZVUKOVĂ‰ PARAMETRY (MNOHEM AGRESIVNÄšJĹ ĂŤ)
         // ====================================================================
-        
-        // 1. DYNAMICKĂť TĂ“N: MĂ­sto celĂ©ho obrazu ho urÄŤuje TÄšĹ˝IĹ TÄš POHYBU. 
+
+        // 1. DYNAMICKĂť TĂ“N: MĂ­sto celĂ©ho obrazu ho urÄŤuje TÄšĹ˝IĹ TÄš POHYBU.
         // KopneĹˇ nohou = hlubokĂ˝ tĂłn. MĂˇvneĹˇ rukou nahoĹ™e = vysokĂ˝ tĂłn.
-        static float s_lastPitchRatio = 0.5f; 
+        static float s_lastPitchRatio = 0.5f;
         float pitchRatio = s_lastPitchRatio;
-        if (totalMotion > 10) { 
+        if (totalMotion > 10)
+        {
             float avgMotionY = (float)motionYSum / totalMotion;
             pitchRatio = 1.0f - (avgMotionY / m_height);
             s_lastPitchRatio = pitchRatio; // Pamatuje si tĂłn, kdyĹľ se zastavĂ­Ĺˇ
@@ -583,8 +843,8 @@ void AsciiEngine::play()
 
         // 2. HLASITOSTI ZĂ“N: PouhĂ˝ch 25 zmÄ›nÄ›nĂ˝ch znakĹŻ v zĂłnÄ› probudĂ­ danĂ˝ nĂˇstroj na maximum!
         float volHigh = std::min(1.0f, (float)motionTop / 25.0f);
-        float volMid  = std::min(1.0f, (float)motionMid / 35.0f);
-        float volLow  = std::min(1.0f, (float)motionBot / 25.0f);
+        float volMid = std::min(1.0f, (float)motionMid / 35.0f);
+        float volLow = std::min(1.0f, (float)motionBot / 25.0f);
 
         // 3. STEREO A FILTRY
         float rawMotion = std::min(1.0f, static_cast<float>(totalMotion) / 60.0f);
@@ -595,7 +855,6 @@ void AsciiEngine::play()
 
         // OdeslĂˇnĂ­ vĹˇech 6 dynamickĂ˝ch parametrĹŻ!
         m_audioEngine.updateTheremin(pitchRatio, volHigh, volMid, volLow, m_smoothedMotion, stereoWidth);
- 
 
         renderHUD();
         syncFramerate();
@@ -754,7 +1013,70 @@ void AsciiEngine::syncFramerate()
     // this will be implemented in the future to sync with the video's original framerate
     std::this_thread::sleep_for(std::chrono::milliseconds(33));
 }
+void AsciiEngine::applyGuitarFX(float fxIntensity, float peakIntensity)
+{
+    if (fxIntensity < 0.01f && peakIntensity < 0.01f) return; 
 
+    bool useColor = false;
+    if (m_currentStrategy) {
+        useColor = m_currentStrategy->getProperty("Use Color") > 0.5f;
+    }
+
+    // PromÄ›nnĂ© pro generovĂˇnĂ­ tlustĂ˝ch "rozbitĂ˝ch pruhĹŻ" (Block Tearing)
+    int currentGlitchBlockSize = 0;
+    int currentGlitchOffset = 0;
+
+    for (int y = 0; y < m_height; ++y)
+    {
+        // 1. DIGITAL BLOCK TEARING (MĂ­sto vlnÄ›nĂ­ se trhajĂ­ celĂ© bloky znakĹŻ)
+        if (currentGlitchBlockSize <= 0) {
+            // Ĺ ance na vznik novĂ©ho utrĹľenĂ©ho bloku
+            if ((rand() % 100) < (fxIntensity * 80.0f)) {
+                // TlouĹˇĹĄka bloku, kterĂ˝ ustĹ™elĂ­ do strany (1 aĹľ 6 Ĺ™ĂˇdkĹŻ)
+                currentGlitchBlockSize = rand() % 6 + 1; 
+                // VzdĂˇlenost ustĹ™elenĂ­ (velmi chaotickĂ©)
+                currentGlitchOffset = (rand() % static_cast<int>(fxIntensity * 80.0f + 2)) - static_cast<int>(fxIntensity * 40.0f + 1);
+            } else {
+                currentGlitchBlockSize = 1; // DalĹˇĂ­ Ĺ™Ăˇdek bude normĂˇlnĂ­
+                currentGlitchOffset = 0;
+            }
+        }
+        currentGlitchBlockSize--;
+
+        int rowShift = currentGlitchOffset;
+
+        // FyzickĂ˝ posun znakĹŻ
+        if (rowShift != 0) {
+            std::vector<ImageUtils::Pixel> tempRow(m_width);
+            for (int x = 0; x < m_width; ++x) {
+                int sourceX = std::clamp(x + rowShift, 0, m_width - 1);
+                tempRow[x] = m_frameBuffer[y * m_width + sourceX];
+            }
+            for (int x = 0; x < m_width; ++x) {
+                m_frameBuffer[y * m_width + x] = tempRow[x];
+            }
+        }
+
+        // 2. COLOR MOSH A HARD NOISE
+        for (int x = 0; x < m_width; ++x)
+        {
+            ImageUtils::Pixel& p = m_frameBuffer[y * m_width + x];
+
+            if (useColor && fxIntensity > 0.05f) {
+                // PĹ™epĂˇlenĂ­ na toxickĂ© barvy - zasahuje ÄŤastÄ›ji konkrĂ©tnĂ­ kanĂˇly (vypadĂˇ to vĂ­c jako broken codec)
+                if ((rand() % 100) < (fxIntensity * 30.0f)) { 
+                    p.fgColor[1] = 255 - p.fgColor[1]; // Exploze zelenĂ© a purpurovĂ©
+                } 
+            }
+
+            // OstrĂ˝ rozpad - pĹ™idĂˇn symbol 'â–' (plnĂ˝ blok) pro drastiÄŤtÄ›jĹˇĂ­ glitch
+            if ((peakIntensity > 0.1f || fxIntensity > 0.3f) && (rand() % 100) < ((peakIntensity + fxIntensity) * 40.0f)) {
+                const char noiseChars[] = {'#', '@', 'â–', 'X', '?', '/', '\\', '*'};
+                p.symbol = noiseChars[rand() % 8];
+            }
+        }
+    }
+}
 void AsciiEngine::checkUserInput()
 {
     char c = 0;
@@ -965,11 +1287,12 @@ std::vector<Property> AbstractRenderStrategy::getProperties()
 {
     std::vector<Property> properties;
     properties.push_back({"Use Color", PropertyType::BOOLEAN, m_useColor ? 1.0f : 0.0f, 1.0f, 0.0f, 1.0f});
+    properties.push_back({"Guitar FX Threshold",PropertyType::FLOAT, m_guitarFXThreshold, 0.05f, 0.0f, 1.0f});
     
     if (m_useColor) 
     {
         properties.push_back({"8-bit Colors", PropertyType::BOOLEAN, m_use8BitColor ? 1.0f : 0.0f, 1.0f, 0.0f, 1.0f});
-        properties.push_back({"Color Tolerance", PropertyType::FLOAT, m_colorTolerance, 5.0f, 0.0f, 150.0f});
+        properties.push_back({"Color Tolerance", PropertyType::FLOAT, m_colorTolerance, 5.0f, 0.0f, 300.0f});
     }
     return properties;
 }
@@ -979,6 +1302,7 @@ float AbstractRenderStrategy::getProperty(const std::string &name)
     if (name == "Use Color") return m_useColor ? 1.0f : 0.0f;
     if (name == "8-bit Colors") return m_use8BitColor ? 1.0f : 0.0f;
     if (name == "Color Tolerance") return m_colorTolerance;
+    if (name == "Guitar FX Threshold") return m_guitarFXThreshold;
     return 0.0f; 
 }
 
@@ -987,6 +1311,7 @@ void AbstractRenderStrategy::setProperty(const Property property)
     if (property.name == "Use Color") m_useColor = (property.currentValue > 0.5f);
     else if (property.name == "8-bit Colors") m_use8BitColor = (property.currentValue > 0.5f);
     else if (property.name == "Color Tolerance") m_colorTolerance = property.currentValue;
+    else if (property.name == "Guitar FX Threshold") m_guitarFXThreshold = property.currentValue;
 }
 
 
@@ -2062,50 +2387,118 @@ FILE: C:\Users\Kijonka\cvpk\projekt\include\audio\AudioEngine.h
 #include "audio/miniaudio.h"
 #include <vector>
 #include <chrono>
+#include <atomic>
 
 class AudioEngine
 {
 private:
     ma_device m_device;
-    
+
     static const int NUM_VOICES = 12;
-    ma_waveform m_voices[NUM_VOICES];
+    ma_waveform        m_voices[NUM_VOICES];
     std::vector<float> m_mixBuffers[NUM_VOICES];
+    bool               m_isInitialized = false;
 
-    bool m_isInitialized = false;
-
-    // GenerativnĂ­ hodiny a plynulĂ© klouzĂˇnĂ­ tĂłnĹŻ
+    // â”€â”€ GenerĂˇtor akordĹŻ â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
     std::chrono::steady_clock::time_point m_lastChordTime;
-    float m_chordDuration = 0.0f;
-    float m_targetFreqs[NUM_VOICES];
-    float m_currentFreqs[NUM_VOICES];
-    float m_targetVols[NUM_VOICES];
-    float m_currentVols[NUM_VOICES];
+    std::chrono::steady_clock::time_point m_lastMelodyTime;
+    float m_chordDuration  = 0.0f;
+    float m_melodyDuration = 5.0f;
+    int   m_curRoot        = 45;
+    int   m_curShapeIdx    = 0;
+
+    float m_targetFreqs[NUM_VOICES]  = {};
+    float m_currentFreqs[NUM_VOICES] = {};
+    float m_targetVols[NUM_VOICES]   = {};
+    float m_currentVols[NUM_VOICES]  = {};
 
     double m_timeEngine = 0.0;
 
-    // ExtrĂ©mnĂ­ "podvodnĂ­" Low-Pass Filtr
+    // â”€â”€ Low-Pass filtr (cĂ­l se mÄ›nĂ­ per textureMode) â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+    float m_filterTarget = 0.048f;
+    float m_filterCur    = 0.048f;
     float m_lpf1_L = 0.0f, m_lpf2_L = 0.0f;
     float m_lpf1_R = 0.0f, m_lpf2_R = 0.0f;
 
-    // PamÄ›ĹĄ pro 2 sekundy dlouhĂ˝ KatedrĂˇlnĂ­ Reverb / Tape Delay
-    std::vector<float> m_delayBufferL;
-    std::vector<float> m_delayBufferR;
-    int m_delayIndex = 0;
+    // â”€â”€ TextureMode â€” duĹˇe zvuku â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+    // KaĹľdĂ˝ akord dostane nĂˇhodnĂ˝ mĂłd, kterĂ˝ zmÄ›nĂ­ karakter zvuku.
+    enum class TextureMode {
+        FULL,       // Sigur RĂłs: plnĂ© smyÄŤce, bas+stĹ™ed+vĂ˝Ĺˇky, vĹˇe spolu
+        CELESTIAL,  // Brian Eno / Aphex Twin Rhubarb: basy zmizĂ­, jen ÄŤistĂ© vĂ˝Ĺˇky
+        SPARSE,     // Radiohead slow: jen root+kvinta+shimmer, hodnÄ› prostoru
+        GRITTY,     // My Bloody Valentine: tremolo na stĹ™ednĂ­ch hlasech, otevĹ™enĂ˝ filtr
+    };
+    TextureMode m_textureMode = TextureMode::FULL;
 
-    static void data_callback(ma_device* pDevice, void* pOutput, const void* pInput, ma_uint32 frameCount);
+    // Per-voice LFO rychlosti (nastavuje textureMode)
+    float m_lfoSpeeds[NUM_VOICES] = {
+        0.05f,0.055f,0.06f,0.065f,0.07f,0.075f,
+        0.08f,0.085f,0.09f,0.095f,0.10f,0.11f
+    };
 
-    // InternĂ­ generĂˇtor akordĹŻ
-    void generateNextChord();
+    // â”€â”€ Ping-pong echo (shoegaze efekt) â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+    // L a R echa si navzĂˇjem "pĹ™ehazujĂ­" zvuk â†’ slyĹˇĂ­Ĺˇ ho skĂˇkat mezi kanĂˇly
+    static const int ECHO_SIZE  = 48000 * 2;  // 2s buffer
+    static const int ECHO_TAP_L = 14400;       // 0.30s â€” prvnĂ­ odraz (levĂ˝ kanĂˇl)
+    static const int ECHO_TAP_R = 28800;       // 0.60s â€” druhĂ˝ odraz (pravĂ˝ kanĂˇl)
+    std::vector<float> m_echoBufL, m_echoBufR;
+    int   m_echoIdx        = 0;
+    float m_echoWetTarget  = 0.15f;  // cĂ­l hlasitosti echa
+    float m_echoWetCur     = 0.0f;   // slew-limited aktuĂˇlnĂ­ hodnota
+
+    // â”€â”€ Stereo katedrĂˇlnĂ­ delay-reverb â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+    static const int DELAY_SIZE = 48000 * 3;
+    static const int DELAY_L    = 48000 * 2;
+    static const int DELAY_R    = 48000 * 2 + 14400;
+    std::vector<float> m_delayBufL, m_delayBufR;
+    int m_delayWriteIdx = 0;
+
+    static void data_callback(ma_device* pDevice, void* pOutput,
+                               const void* pInput, ma_uint32 frameCount);
+    void  generateNextChord();
     float midiToFreq(float midiNote);
 
 public:
-    AudioEngine() = default;
+    AudioEngine()  = default;
     ~AudioEngine();
+    bool init();
+    void updateTheremin(float pitchRatio, float volHigh, float volMid,
+                        float volLow, float filterMotion, float stereoWidth);
+};
+
+
+
+============================================================
+FILE: C:\Users\Kijonka\cvpk\projekt\include\audio\GuitarInput.h
+============================================================
+
+#pragma once
+#include "audio/miniaudio.h"
+#include <atomic>
+
+class GuitarInput
+{
+private:
+    ma_device m_captureDevice;
+    bool m_isInitialized = false;
+
+    // BezpeÄŤnĂˇ vlĂˇkna (miniaudio bÄ›ĹľĂ­ na pozadĂ­, AsciiEngine ÄŤte na hlavnĂ­m)
+    std::atomic<float> m_rmsLevel{0.0f};
+    std::atomic<float> m_peakLevel{0.0f};
+
+    static void capture_callback(ma_device* pDevice, void* pOutput, const void* pInput, ma_uint32 frameCount);
+
+public:
+    GuitarInput() = default;
+    ~GuitarInput();
 
     bool init();
-    // Signatura zĹŻstĂˇvĂˇ stejnĂˇ, aby si AsciiEngine nestÄ›Ĺľoval, ale parametry uĹľ zvuk neĹ™Ă­dĂ­!
-    void updateTheremin(float pitchRatio, float volHigh, float volMid, float volLow, float filterMotion, float stereoWidth);
+
+    // VracĂ­ plynulejĹˇĂ­ energii (vhodnĂ© pro barevnĂ© zmÄ›ny a shake)
+    float getLevel() const { return m_rmsLevel.load(); }
+    
+    // VracĂ­ okamĹľitĂ© agresivnĂ­ ĹˇpiÄŤky (vhodnĂ© pro tvrdĂ˝ glitch / rozpad znakĹŻ)
+    float getPeak() const { return m_peakLevel.load(); }
 };
 
 
@@ -98000,6 +98393,7 @@ FILE: C:\Users\Kijonka\cvpk\projekt\include\core\AsciiEngine.h
 #include "strategies/ImageUtilits.h"
 
 #include "audio/AudioEngine.h"
+#include "audio/GuitarInput.h"
 
 /**
  * @class AsciiEngine
@@ -98063,6 +98457,10 @@ private:
     std::vector<ImageUtils::Pixel> m_prevFrameBuffer;
     float m_motionZones[3] = {0.0f, 0.0f, 0.0f}; // [0]=dole [1]=stĹ™ed [2]=nahoĹ™e
     float m_motionPitchTarget = 0.3f;            // posledni znama vyska pohybu
+
+
+    GuitarInput m_guitarInput;
+    void applyGuitarFX(float fxIntensity, float peakIntensity);
     /**
      * @brief Reads user configuration, initializes the rendering strategy, and sets up terminal bounds.
      * @return true if configuration was successfully applied.
@@ -98232,6 +98630,7 @@ protected:
     bool m_useColor = false;        ///< Toggles background/foreground color rendering ON/OFF.
     bool m_use8BitColor = false;    ///< Toggles 8-bit color mode (256 colors) ON/OFF for faster/wider terminal support.
     float m_colorTolerance = 30.0f; ///< Threshold for grouping similar colors together.
+    float m_guitarFXThreshold = 0.5f; ///< Threshold for triggering guitar effects based on audio input.
 
 public:
     /**
@@ -99086,6 +99485,7 @@ set(SOURCES
 
     src/audio/miniaudio_impl.cpp
     src/audio/AudioEngine.cpp
+    src/audio/GuitarInput.cpp
 )
 
 add_executable(ASCII-PLAYER ${SOURCES})
@@ -99256,8 +99656,8 @@ FILE: C:\Users\Kijonka\cvpk\projekt\settings.conf
 use_webcam=true
 video_path=C:\Users\Kijonka\cvpk\projekt\VideoAssets\Matrix.mp4
 target_fps=30
-render_strategy=Edge/Grayscale (Comic)
-fill_char= 
+render_strategy=Edge Detection (Sobel)
+fill_char=#
 camera_index=0
 
 
